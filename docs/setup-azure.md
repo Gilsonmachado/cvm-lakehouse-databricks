@@ -54,7 +54,7 @@ Com isso, todo push na `main` valida e implanta o alvo `dev`.
 
 ## 6. Produção
 
-O alvo `prod` roda como o service principal (`run_as`) e dá leitura da ouro ao grupo
+O alvo `prod` roda como o service principal (`run_as`) e dá leitura da camada ouro ao grupo
 `analistas_cvm`. Crie o grupo e informe o Application ID:
 
 ```bash

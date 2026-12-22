@@ -75,7 +75,7 @@ def documentos():
     name=f"{BRONZE}.cadastro",
     comment=(
         "Cadastro de companhias abertas, um snapshot por mudança. Contém nomes e contatos "
-        "de responsáveis: acesso restrito; a prata remove essas colunas."
+        "de responsáveis: acesso restrito; a camada prata remove essas colunas."
     ),
     table_properties={"camada": "bronze", "contem_dados_pessoais": "true"},
 )

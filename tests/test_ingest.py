@@ -47,7 +47,7 @@ def test_grava_so_arquivos_desejados(tmp_path, fake_cvm):
     assert (tmp_path / "dfp/indice/ano=2024/snapshot=2026-12-21/dfp_cia_aberta_2024.csv").exists()
     assert (tmp_path / "cadastro/snapshot=2026-12-21/cad_cia_aberta.csv").exists()
     assert not list(tmp_path.rglob("*DMPL*"))
-    # bytes gravados sem recodificar (a bronze lê como ISO-8859-1)
+    # bytes gravados sem recodificar (a camada bronze lê como ISO-8859-1)
     bpa = next(tmp_path.rglob("*BPA_con_2024.csv")).read_bytes()
     assert "ÚLTIMO".encode("latin-1") in bpa
 

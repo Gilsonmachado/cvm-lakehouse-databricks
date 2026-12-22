@@ -40,7 +40,7 @@ def safe_div(num: Column, den: Column) -> Column:
 
 
 def normalize_statements(df: DataFrame) -> DataFrame:
-    """Tipa e padroniza linhas de demonstrações (balanço ou resultado) vindas da bronze.
+    """Tipa e padroniza linhas de demonstrações (balanço ou resultado) vindas da camada bronze.
 
     - valores convertidos para reais (ESCALA_MOEDA = MIL multiplica por 1000);
     - ORDEM_EXERC sem acento (ULTIMO / PENULTIMO), imune a problemas de encoding;
@@ -82,7 +82,7 @@ def normalize_statements(df: DataFrame) -> DataFrame:
 
 
 CDC_KEYS = ["cnpj", "tipo_doc", "escopo", "demonstracao", "periodo", "cd_conta"]
-"""Chave da prata: um valor por conta, período e demonstração.
+"""Chave da camada prata: um valor por conta, período e demonstração.
 
 A mesma chave aparece como ULTIMO no arquivo de um ano e como PENULTIMO no do ano
 seguinte. O CDC fica com a entrega mais recente (dt_refer, versao, snapshot), ou

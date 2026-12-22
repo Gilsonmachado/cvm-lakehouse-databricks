@@ -2,7 +2,7 @@
 
 Os códigos valem para o modelo de DFP de empresas não financeiras. Bancos e
 seguradoras usam outro modelo (por exemplo, 2.01 é "Passivos Financeiros ao Valor
-Justo" num banco), então a ouro identifica o modelo pela descrição de uma conta
+Justo" num banco), então a camada ouro identifica o modelo pela descrição de uma conta
 âncora e calcula indicadores só para empresas não financeiras.
 """
 

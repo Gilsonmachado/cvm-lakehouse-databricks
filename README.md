@@ -39,17 +39,17 @@ Pipelines, serverless).
 | Problema | Decisão |
 |---|---|
 | A CVM republica o zip do ano corrente toda semana | Cada CSV só é gravado na landing se o SHA-256 mudou (manifesto). Rodar duas vezes não gera arquivos novos para o Auto Loader. |
-| Companhias reapresentam balanços e entregam novas versões | A prata usa AUTO CDC com chave conta + período e sequência `(dt_refer, versao, snapshot)`. O valor que fica é sempre o da entrega mais recente, inclusive o `PENÚLTIMO` reapresentado no ano seguinte. |
-| Escala em milhares ou unidades | Convertido para reais na prata (`valor_brl`, `decimal(38,2)`). |
-| Bancos e seguradoras usam outro plano de contas | A ouro identifica o modelo pela conta 2.01 e calcula indicadores só para empresas não financeiras. |
-| O cadastro traz nome, telefone e e-mail de responsáveis | Essas colunas ficam só na bronze (acesso restrito) e não passam para a prata. |
-| Mudança de layout pela CVM | A bronze lê com schema explícito e confere o cabeçalho (`enforceSchema=false`): o pipeline falha em vez de gravar colunas trocadas. |
+| Companhias reapresentam balanços e entregam novas versões | A camada prata usa AUTO CDC com chave conta + período e sequência `(dt_refer, versao, snapshot)`. O valor que fica é sempre o da entrega mais recente, inclusive o `PENÚLTIMO` reapresentado no ano seguinte. |
+| Escala em milhares ou unidades | Convertido para reais na camada prata (`valor_brl`, `decimal(38,2)`). |
+| Bancos e seguradoras usam outro plano de contas | A camada ouro identifica o modelo pela conta 2.01 e calcula indicadores só para empresas não financeiras. |
+| O cadastro traz nome, telefone e e-mail de responsáveis | Essas colunas ficam só na camada bronze (acesso restrito) e não passam para a camada prata. |
+| Mudança de layout pela CVM | A camada bronze lê com schema explícito e confere o cabeçalho (`enforceSchema=false`): o pipeline falha em vez de gravar colunas trocadas. |
 
 ## Competências do DP-750 cobertas
 
 | Tema | Onde |
 |---|---|
-| Unity Catalog: catálogo, schemas, volume, permissões | [`resources/catalog.yml`](resources/catalog.yml), permissões da ouro no alvo `prod` de [`databricks.yml`](databricks.yml) |
+| Unity Catalog: catálogo, schemas, volume, permissões | [`resources/catalog.yml`](resources/catalog.yml), permissões da camada ouro no alvo `prod` de [`databricks.yml`](databricks.yml) |
 | Ingestão incremental com Auto Loader | [`src/pipeline/bronze.py`](src/pipeline/bronze.py) |
 | Lakeflow Declarative Pipelines, expectativas de qualidade | [`src/pipeline/silver.py`](src/pipeline/silver.py), [`src/pipeline/gold.py`](src/pipeline/gold.py) |
 | CDC e SCD tipo 1 e 2 (AUTO CDC) | [`src/pipeline/silver.py`](src/pipeline/silver.py) |
@@ -68,7 +68,7 @@ src/cvm_lakehouse/        pacote Python (vira wheel)
   manifest.py             controle de hashes da landing
   ingest.py               download → landing (entry point "ingest")
   schemas.py              layouts dos CSVs
-  accounts.py             contas usadas na ouro
+  accounts.py             contas usadas na camada ouro
   transforms.py           transformações PySpark testáveis
 src/pipeline/             bronze.py · silver.py · gold.py
 tests/                    pytest (os testes Spark rodam no CI, com Java)
@@ -108,6 +108,6 @@ python -c "import sys; sys.path.insert(0, 'src'); from cvm_lakehouse import inge
 - [ ] Primeira execução no Azure: tempos, volume por camada e custo
 - [ ] Testes Spark verdes no CI
 - [ ] Deploy em `prod` por service principal, acionado por tag
-- [ ] Máscara de coluna e filtro de linha na bronze do cadastro
-- [ ] Monitoramento da ouro (Lakehouse Monitoring) e alertas do job
-- [ ] Atributos da ouro alimentando o modelo de risco, com experimentos no MLflow
+- [ ] Máscara de coluna e filtro de linha na camada bronze do cadastro
+- [ ] Monitoramento da camada ouro (Lakehouse Monitoring) e alertas do job
+- [ ] Atributos da camada ouro alimentando o modelo de risco, com experimentos no MLflow

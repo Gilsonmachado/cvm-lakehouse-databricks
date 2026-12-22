@@ -1,4 +1,7 @@
-"""Layouts dos CSVs da CVM, lidos na bronze como texto (a tipagem acontece na prata)."""
+"""Layouts dos CSVs da CVM.
+
+A camada bronze lê tudo como texto; a tipagem acontece na camada prata.
+"""
 
 from __future__ import annotations
 
@@ -27,7 +30,7 @@ CADASTRO_COLS = [
 ]
 
 # Colunas do cadastro que identificam pessoas físicas ou contatos diretos.
-# Ficam só na bronze (acesso restrito) e não passam para a prata.
+# Ficam só na camada bronze (acesso restrito) e não passam para a camada prata.
 CADASTRO_COLS_PESSOAIS = [
     "DDD_TEL", "TEL", "DDD_FAX", "FAX", "EMAIL", "RESP", "DT_INI_RESP", "LOGRADOURO_RESP",
     "COMPL_RESP", "BAIRRO_RESP", "MUN_RESP", "UF_RESP", "PAIS_RESP", "CEP_RESP",
