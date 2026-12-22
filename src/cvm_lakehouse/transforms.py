@@ -30,7 +30,13 @@ def snapshot_from_path(path: Column) -> Column:
 
 
 def safe_div(num: Column, den: Column) -> Column:
-    return F.when(den.isNotNull() & (den != 0), num / den).cast("double")
+    """Divisão que devolve nulo quando o denominador é nulo ou zero.
+
+    Converte para double antes de dividir: a divisão entre decimais no Spark
+    arredonda o resultado para 6 casas, o que distorce indicadores pequenos.
+    """
+    num, den = num.cast("double"), den.cast("double")
+    return F.when(den.isNotNull() & (den != 0), num / den)
 
 
 def normalize_statements(df: DataFrame) -> DataFrame:
