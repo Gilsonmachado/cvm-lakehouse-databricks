@@ -1,0 +1,159 @@
+"""Transformações em PySpark, sem dependência do runtime de pipelines.
+
+Ficam fora dos arquivos de pipeline para poderem ser testadas com pyspark local
+(pytest no CI), sem precisar de um workspace Databricks.
+"""
+
+from __future__ import annotations
+
+from pyspark.sql import Column, DataFrame, Window
+from pyspark.sql import functions as F
+
+from cvm_lakehouse.accounts import CONTA_ANCORA, CONTAS_EMPRESAS
+
+_SNAPSHOT_RE = r"snapshot=(\d{4}-\d{2}-\d{2})"
+_FILE_RE = r"(dfp|itr)_cia_aberta_([A-Z][A-Z_]*?)_(con|ind)_(\d{4})\.csv$"
+
+
+def source_metadata(path: Column) -> list[Column]:
+    """Colunas derivadas do caminho do arquivo na landing."""
+    return [
+        F.upper(F.regexp_extract(path, _FILE_RE, 1)).alias("tipo_doc"),
+        F.regexp_extract(path, _FILE_RE, 2).alias("demonstracao"),
+        F.regexp_extract(path, _FILE_RE, 3).alias("escopo"),
+        F.to_date(F.regexp_extract(path, _SNAPSHOT_RE, 1)).alias("snapshot"),
+    ]
+
+
+def snapshot_from_path(path: Column) -> Column:
+    return F.to_date(F.regexp_extract(path, _SNAPSHOT_RE, 1))
+
+
+def safe_div(num: Column, den: Column) -> Column:
+    return F.when(den.isNotNull() & (den != 0), num / den).cast("double")
+
+
+def normalize_statements(df: DataFrame) -> DataFrame:
+    """Tipa e padroniza linhas de demonstrações (balanço ou resultado) vindas da bronze.
+
+    - valores convertidos para reais (ESCALA_MOEDA = MIL multiplica por 1000);
+    - ORDEM_EXERC sem acento (ULTIMO / PENULTIMO), imune a problemas de encoding;
+    - ``periodo`` identifica o intervalo do exercício e entra na chave do CDC.
+    """
+    if "DT_INI_EXERC" not in df.columns:
+        df = df.withColumn("DT_INI_EXERC", F.lit(None).cast("string"))
+
+    escala = F.when(F.upper("ESCALA_MOEDA") == "MIL", F.lit(1000)).otherwise(F.lit(1))
+    ordem = F.upper(F.col("ORDEM_EXERC"))
+    dt_ini = F.to_date("DT_INI_EXERC")
+    dt_fim = F.to_date("DT_FIM_EXERC")
+
+    return df.select(
+        F.col("CNPJ_CIA").alias("cnpj"),
+        F.col("CD_CVM").cast("int").alias("cd_cvm"),
+        F.col("DENOM_CIA").alias("denominacao"),
+        "tipo_doc",
+        "demonstracao",
+        "escopo",
+        F.to_date("DT_REFER").alias("dt_refer"),
+        F.col("VERSAO").cast("int").alias("versao"),
+        dt_ini.alias("dt_ini_exerc"),
+        dt_fim.alias("dt_fim_exerc"),
+        F.concat_ws("|", F.coalesce(dt_ini.cast("string"), F.lit("")), dt_fim.cast("string"))
+        .alias("periodo"),
+        F.when(ordem.startswith("PEN"), "PENULTIMO")
+        .when(ordem.endswith("LTIMO"), "ULTIMO")
+        .alias("ordem_exerc"),
+        F.col("CD_CONTA").alias("cd_conta"),
+        F.col("DS_CONTA").alias("ds_conta"),
+        (F.col("VL_CONTA").cast("decimal(28,6)") * escala.cast("decimal(10,0)"))
+        .cast("decimal(38,2)")
+        .alias("valor_brl"),
+        (F.col("ST_CONTA_FIXA") == "S").alias("conta_fixa"),
+        "snapshot",
+        "_arquivo_origem",
+    )
+
+
+CDC_KEYS = ["cnpj", "tipo_doc", "escopo", "demonstracao", "periodo", "cd_conta"]
+"""Chave da prata: um valor por conta, período e demonstração.
+
+A mesma chave aparece como ULTIMO no arquivo de um ano e como PENULTIMO no do ano
+seguinte. O CDC fica com a entrega mais recente (dt_refer, versao, snapshot), ou
+seja, com o valor reapresentado quando a companhia refaz o balanço.
+"""
+
+
+def cdc_sequence() -> Column:
+    return F.struct("dt_refer", "versao", "snapshot")
+
+
+def pivot_fundamentals(statements: DataFrame) -> DataFrame:
+    """Uma linha por companhia e exercício anual (DFP consolidada), com as contas-chave.
+
+    Usa agregação condicional em vez de ``pivot`` porque os códigos de conta têm
+    ponto ("1.01") e virariam nomes de coluna ruins.
+    """
+    contas = list(CONTAS_EMPRESAS)
+    base = statements.where(
+        (F.col("tipo_doc") == "DFP")
+        & (F.col("escopo") == "con")
+        & F.col("cd_conta").isin(contas)
+        # resultado anual: começa em 1º de janeiro do ano do fim do exercício
+        & (F.col("dt_ini_exerc").isNull()
+           | (F.col("dt_ini_exerc") == F.trunc("dt_fim_exerc", "year")))
+    )
+    cd_ancora, ds_ancora = CONTA_ANCORA
+    aggs = [
+        F.max(F.when(F.col("cd_conta") == codigo, F.col("valor_brl"))).alias(nome)
+        for codigo, nome in CONTAS_EMPRESAS.items()
+    ]
+    return (
+        base.groupBy("cnpj", "dt_fim_exerc")
+        .agg(
+            F.max("cd_cvm").alias("cd_cvm"),
+            F.max("denominacao").alias("denominacao"),
+            F.max(
+                (F.col("cd_conta") == cd_ancora) & (F.col("ds_conta") == ds_ancora)
+            ).alias("modelo_empresas"),
+            *aggs,
+        )
+        .withColumn("ano", F.year("dt_fim_exerc"))
+    )
+
+
+def credit_ratios(fund: DataFrame) -> DataFrame:
+    """Indicadores de crédito por companhia-ano (só modelo de empresas não financeiras)."""
+    f = fund.where(F.col("modelo_empresas"))
+    divida_bruta = F.coalesce("emprestimos_cp", F.lit(0)) + F.coalesce("emprestimos_lp", F.lit(0))
+    pl = F.col("patrimonio_liquido")
+    ebit = F.col("ebit")
+    janela = Window.partitionBy("cnpj").orderBy("dt_fim_exerc")
+    receita_ant = F.lag("receita_liquida").over(janela)
+    ano_ant = F.lag("ano").over(janela)
+
+    return (
+        f.withColumn("divida_bruta", divida_bruta)
+        .withColumn("divida_liquida", divida_bruta - F.coalesce("caixa_equivalentes", F.lit(0)))
+        .withColumn("margem_ebit", safe_div(ebit, F.col("receita_liquida")))
+        .withColumn("margem_liquida", safe_div(F.col("lucro_liquido"), F.col("receita_liquida")))
+        .withColumn("roe", F.when(pl > 0, safe_div(F.col("lucro_liquido"), pl)))
+        .withColumn("roa", safe_div(F.col("lucro_liquido"), F.col("ativo_total")))
+        .withColumn(
+            "liquidez_corrente",
+            safe_div(F.col("ativo_circulante"), F.col("passivo_circulante")),
+        )
+        .withColumn("divida_liquida_pl", F.when(pl > 0, safe_div(F.col("divida_liquida"), pl)))
+        .withColumn(
+            "divida_liquida_ebit", F.when(ebit > 0, safe_div(F.col("divida_liquida"), ebit))
+        )
+        .withColumn("pl_negativo", pl <= 0)
+        # crescimento só entre anos consecutivos, para não comparar com lacunas
+        .withColumn(
+            "crescimento_receita",
+            F.when(
+                ano_ant == F.col("ano") - 1,
+                safe_div(F.col("receita_liquida") - receita_ant, F.abs(receita_ant)),
+            ),
+        )
+    )

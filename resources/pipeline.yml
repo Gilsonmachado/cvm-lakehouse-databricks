@@ -1,0 +1,19 @@
+resources:
+  pipelines:
+    cvm_lakehouse:
+      name: cvm_lakehouse_medalhao
+      catalog: ${var.catalog}
+      schema: ${resources.schemas.bronze.name}
+      serverless: true
+      channel: CURRENT
+      # A pasta raiz entra no sys.path do pipeline: os arquivos importam cvm_lakehouse.
+      root_path: ../src
+      libraries:
+        - glob:
+            include: ../src/pipeline/**
+      configuration:
+        cvm.catalog: ${var.catalog}
+        cvm.schema_bronze: ${resources.schemas.bronze.name}
+        cvm.schema_silver: ${resources.schemas.silver.name}
+        cvm.schema_gold: ${resources.schemas.gold.name}
+        cvm.landing_path: /Volumes/${var.catalog}/${resources.schemas.landing.name}/${resources.volumes.cvm_raw.name}

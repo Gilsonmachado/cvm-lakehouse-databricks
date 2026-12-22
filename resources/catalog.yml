@@ -1,0 +1,28 @@
+# Schemas da arquitetura medalhão e o volume da landing.
+# O catálogo em si é criado uma vez por um administrador (ver docs/setup-azure.md).
+resources:
+  schemas:
+    landing:
+      catalog_name: ${var.catalog}
+      name: landing
+      comment: Arquivos brutos baixados da CVM (volume).
+    bronze:
+      catalog_name: ${var.catalog}
+      name: bronze
+      comment: CSVs da CVM como publicados, lidos com Auto Loader.
+    silver:
+      catalog_name: ${var.catalog}
+      name: silver
+      comment: Dados tipados, validados e deduplicados por CDC.
+    gold:
+      catalog_name: ${var.catalog}
+      name: gold
+      comment: Fundamentos e indicadores de crédito prontos para consumo.
+
+  volumes:
+    cvm_raw:
+      catalog_name: ${var.catalog}
+      schema_name: ${resources.schemas.landing.name}
+      name: cvm
+      volume_type: MANAGED
+      comment: Zips extraídos e cadastro da CVM, organizados por documento, ano e snapshot.

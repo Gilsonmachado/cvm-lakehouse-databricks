@@ -1,0 +1,121 @@
+"""Camada prata: tipagem, expectativas de qualidade e CDC.
+
+- ``demonstracoes``: AUTO CDC tipo 1. Fica a entrega mais recente de cada conta e
+  período, o que trata reapresentações e versões refeitas pela companhia.
+- ``companhias``: AUTO CDC tipo 2 (histórico) sobre os snapshots do cadastro,
+  sem as colunas de dados pessoais.
+"""
+
+from pyspark import pipelines as dp
+from pyspark.sql import SparkSession
+from pyspark.sql import functions as F
+
+from cvm_lakehouse.schemas import CADASTRO_COLS, CADASTRO_COLS_PESSOAIS
+from cvm_lakehouse.transforms import CDC_KEYS, cdc_sequence, normalize_statements
+
+spark = SparkSession.getActiveSession()
+
+CATALOG = spark.conf.get("cvm.catalog")
+BRONZE = f"{CATALOG}.{spark.conf.get('cvm.schema_bronze')}"
+SILVER = f"{CATALOG}.{spark.conf.get('cvm.schema_silver')}"
+
+CNPJ_FORMATO = "cnpj RLIKE '^[0-9]{2}[.][0-9]{3}[.][0-9]{3}/[0-9]{4}-[0-9]{2}$'"
+
+
+@dp.temporary_view(name="demonstracoes_normalizadas")
+@dp.expect_all_or_drop(
+    {
+        "cnpj_formato_valido": CNPJ_FORMATO,
+        "valor_presente": "valor_brl IS NOT NULL",
+        "fim_exercicio_presente": "dt_fim_exerc IS NOT NULL",
+        "conta_presente": "cd_conta IS NOT NULL",
+    }
+)
+@dp.expect_all(
+    {
+        "ordem_exercicio_conhecida": "ordem_exerc IS NOT NULL",
+        "tipo_doc_conhecido": "tipo_doc IN ('DFP', 'ITR')",
+        "escopo_conhecido": "escopo IN ('con', 'ind')",
+    }
+)
+def demonstracoes_normalizadas():
+    balanco = normalize_statements(spark.readStream.table(f"{BRONZE}.balanco"))
+    resultado = normalize_statements(spark.readStream.table(f"{BRONZE}.resultado"))
+    return balanco.unionByName(resultado)
+
+
+dp.create_streaming_table(
+    name=f"{SILVER}.demonstracoes",
+    comment="Demonstrações tipadas, em reais, com a entrega mais recente por conta e período.",
+    cluster_by=["cnpj", "dt_fim_exerc"],
+    table_properties={"camada": "prata"},
+)
+
+dp.create_auto_cdc_flow(
+    target=f"{SILVER}.demonstracoes",
+    source="demonstracoes_normalizadas",
+    keys=CDC_KEYS,
+    sequence_by=cdc_sequence(),
+    stored_as_scd_type=1,
+)
+
+
+_CADASTRO_PUBLICO = {
+    "CNPJ_CIA": "cnpj",
+    "CD_CVM": "cd_cvm",
+    "DENOM_SOCIAL": "denominacao_social",
+    "DENOM_COMERC": "denominacao_comercial",
+    "SETOR_ATIV": "setor_atividade",
+    "TP_MERC": "tipo_mercado",
+    "CATEG_REG": "categoria_registro",
+    "SIT": "situacao",
+    "SIT_EMISSOR": "situacao_emissor",
+    "CONTROLE_ACIONARIO": "controle_acionario",
+    "MUN": "municipio",
+    "UF": "uf",
+    "CNPJ_AUDITOR": "cnpj_auditor",
+    "AUDITOR": "auditor",
+    "DT_REG": "dt_registro",
+    "DT_CANCEL": "dt_cancelamento",
+    "MOTIVO_CANCEL": "motivo_cancelamento",
+}
+assert not set(_CADASTRO_PUBLICO) & set(CADASTRO_COLS_PESSOAIS)
+assert set(_CADASTRO_PUBLICO) <= set(CADASTRO_COLS)
+
+
+@dp.temporary_view(name="cadastro_publico")
+@dp.expect_or_drop("cnpj_formato_valido", CNPJ_FORMATO)
+def cadastro_publico():
+    df = spark.readStream.table(f"{BRONZE}.cadastro")
+    cols = [F.col(origem).alias(destino) for origem, destino in _CADASTRO_PUBLICO.items()]
+    return df.select(*cols, "snapshot").withColumns(
+        {
+            "cd_cvm": F.col("cd_cvm").cast("int"),
+            "dt_registro": F.to_date("dt_registro"),
+            "dt_cancelamento": F.to_date("dt_cancelamento"),
+        }
+    )
+
+
+dp.create_streaming_table(
+    name=f"{SILVER}.companhias",
+    comment="Cadastro de companhias com histórico (SCD tipo 2), sem dados pessoais.",
+    table_properties={"camada": "prata"},
+)
+
+dp.create_auto_cdc_flow(
+    target=f"{SILVER}.companhias",
+    source="cadastro_publico",
+    keys=["cnpj"],
+    sequence_by=F.col("snapshot"),
+    stored_as_scd_type=2,
+    track_history_column_list=[
+        "denominacao_social",
+        "setor_atividade",
+        "categoria_registro",
+        "situacao",
+        "situacao_emissor",
+        "controle_acionario",
+        "auditor",
+    ],
+)

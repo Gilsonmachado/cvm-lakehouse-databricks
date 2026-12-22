@@ -1,0 +1,51 @@
+# Databricks Asset Bundle: define catálogo, pipeline e job como código.
+# O workspace vem do perfil da CLI ou de DATABRICKS_HOST; nada de host fixo no repositório.
+bundle:
+  name: cvm_lakehouse
+
+include:
+  - resources/*.yml
+
+artifacts:
+  cvm_lakehouse_whl:
+    type: whl
+    path: .
+    build: python -m build --wheel
+
+variables:
+  catalog:
+    description: Catálogo do Unity Catalog onde ficam os schemas do projeto.
+    default: cvm_dev
+  anos_dfp:
+    description: Anos dos zips DFP a baixar ("2010-" = de 2010 até o ano corrente).
+    default: "2010-"
+  anos_itr:
+    description: Anos dos zips ITR a baixar (vazio desliga o ITR).
+    default: "2024-"
+  grupo_analistas:
+    description: Grupo com leitura na camada ouro em produção.
+    default: analistas_cvm
+  service_principal_prod:
+    description: Application ID do service principal que roda o job em produção.
+    default: ""
+
+targets:
+  dev:
+    # Prefixa nomes com o usuário e pausa agendamentos: cada pessoa tem sua cópia.
+    mode: development
+    default: true
+
+  prod:
+    mode: production
+    variables:
+      catalog: cvm_prod
+    workspace:
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/${bundle.target}
+    run_as:
+      service_principal_name: ${var.service_principal_prod}
+    resources:
+      schemas:
+        gold:
+          grants:
+            - principal: ${var.grupo_analistas}
+              privileges: [USE_SCHEMA, SELECT]

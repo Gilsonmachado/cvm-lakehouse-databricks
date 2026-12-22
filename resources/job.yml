@@ -1,0 +1,39 @@
+resources:
+  jobs:
+    cvm_lakehouse_job:
+      name: cvm_lakehouse_atualizacao
+      max_concurrent_runs: 1
+      # A CVM atualiza os zips do ano corrente semanalmente.
+      schedule:
+        quartz_cron_expression: "0 0 6 ? * MON"
+        timezone_id: America/Sao_Paulo
+        pause_status: UNPAUSED
+      tasks:
+        - task_key: ingerir_cvm
+          environment_key: padrao
+          max_retries: 2
+          min_retry_interval_millis: 300000
+          python_wheel_task:
+            package_name: cvm_lakehouse
+            entry_point: ingest
+            parameters:
+              - --landing
+              - /Volumes/${var.catalog}/${resources.schemas.landing.name}/${resources.volumes.cvm_raw.name}
+              - --anos-dfp
+              - ${var.anos_dfp}
+              - --anos-itr
+              - ${var.anos_itr}
+
+        - task_key: atualizar_medalhao
+          depends_on:
+            - task_key: ingerir_cvm
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.cvm_lakehouse.id}
+            full_refresh: false
+
+      environments:
+        - environment_key: padrao
+          spec:
+            environment_version: "2"
+            dependencies:
+              - ../dist/*.whl
