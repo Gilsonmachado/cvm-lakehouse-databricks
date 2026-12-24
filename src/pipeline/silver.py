@@ -2,8 +2,8 @@
 
 - ``demonstracoes``: AUTO CDC tipo 1. Fica a entrega mais recente de cada conta e
   período, o que trata reapresentações e versões refeitas pela companhia.
-- ``companhias``: AUTO CDC tipo 2 (histórico) sobre os snapshots do cadastro,
-  sem as colunas de dados pessoais.
+- ``companhias``: AUTO CDC tipo 2 (histórico) a partir do snapshot mais recente do
+  cadastro, com uma linha por CNPJ e sem as colunas de dados pessoais.
 """
 
 from pyspark import pipelines as dp
@@ -11,7 +11,12 @@ from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
 from cvm_lakehouse.schemas import CADASTRO_COLS, CADASTRO_COLS_PESSOAIS
-from cvm_lakehouse.transforms import CDC_KEYS, cdc_sequence, normalize_statements
+from cvm_lakehouse.transforms import (
+    CDC_KEYS,
+    cdc_sequence,
+    latest_cadastro,
+    normalize_statements,
+)
 
 spark = SparkSession.getActiveSession()
 
@@ -69,6 +74,7 @@ _CADASTRO_PUBLICO = {
     "TP_MERC": "tipo_mercado",
     "CATEG_REG": "categoria_registro",
     "SIT": "situacao",
+    "DT_INI_SIT": "dt_inicio_situacao",
     "SIT_EMISSOR": "situacao_emissor",
     "CONTROLE_ACIONARIO": "controle_acionario",
     "MUN": "municipio",
@@ -86,15 +92,17 @@ assert set(_CADASTRO_PUBLICO) <= set(CADASTRO_COLS)
 @dp.temporary_view(name="cadastro_publico")
 @dp.expect_or_drop("cnpj_formato_valido", CNPJ_FORMATO)
 def cadastro_publico():
-    df = spark.readStream.table(f"{BRONZE}.cadastro")
+    df = spark.read.table(f"{BRONZE}.cadastro")
     cols = [F.col(origem).alias(destino) for origem, destino in _CADASTRO_PUBLICO.items()]
-    return df.select(*cols, "snapshot").withColumns(
+    tipado = df.select(*cols, "snapshot").withColumns(
         {
             "cd_cvm": F.col("cd_cvm").cast("int"),
             "dt_registro": F.to_date("dt_registro"),
             "dt_cancelamento": F.to_date("dt_cancelamento"),
+            "dt_inicio_situacao": F.to_date("dt_inicio_situacao"),
         }
     )
+    return latest_cadastro(tipado)
 
 
 dp.create_streaming_table(
@@ -103,11 +111,12 @@ dp.create_streaming_table(
     table_properties={"camada": "prata"},
 )
 
-dp.create_auto_cdc_flow(
+# O cadastro é uma foto completa, não um fluxo de mudanças: o AUTO CDC compara cada
+# foto com o estado atual e abre uma nova versão só quando uma coluna rastreada muda.
+dp.create_auto_cdc_from_snapshot_flow(
     target=f"{SILVER}.companhias",
     source="cadastro_publico",
     keys=["cnpj"],
-    sequence_by=F.col("snapshot"),
     stored_as_scd_type=2,
     track_history_column_list=[
         "denominacao_social",

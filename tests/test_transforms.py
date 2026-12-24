@@ -16,6 +16,7 @@ from pyspark.sql import functions as F  # noqa: E402
 from cvm_lakehouse.schemas import BALANCO_COLS, RESULTADO_COLS  # noqa: E402
 from cvm_lakehouse.transforms import (  # noqa: E402
     credit_ratios,
+    latest_cadastro,
     normalize_statements,
     pivot_fundamentals,
     source_metadata,
@@ -124,3 +125,38 @@ def test_pivot_e_indicadores(spark):
     assert i24.crescimento_receita == pytest.approx(0.2)
     assert i23.crescimento_receita is None
     assert i24.pl_negativo is False
+
+
+def test_exercicio_fora_do_ano_calendario_tem_receita(spark):
+    base = dict(cnpj="22.222.222/0001-22", cd_cvm=2, denominacao="AGRO", tipo_doc="DFP",
+                escopo="con", dt_fim_exerc=date(2024, 6, 30), ds_conta="x")
+    rows = [
+        Row(**base, cd_conta="1", valor_brl=Decimal("10"), dt_ini_exerc=None),
+        Row(**base, cd_conta="3.01", valor_brl=Decimal("7"), dt_ini_exerc=date(2023, 7, 1)),
+        Row(**base, cd_conta="3.11", valor_brl=Decimal("9"), dt_ini_exerc=date(2024, 1, 1)),
+    ]
+    r = pivot_fundamentals(spark.createDataFrame(rows)).first()
+    assert r.receita_liquida == Decimal("7")
+    assert r.lucro_liquido is None  # período de 6 meses não é resultado anual
+
+
+def _cad(cnpj, cd, sit, mercado, ini, snap=date(2026, 12, 23)):
+    return Row(cnpj=cnpj, cd_cvm=cd, situacao=sit, tipo_mercado=mercado,
+               dt_inicio_situacao=ini, snapshot=snap)
+
+
+def test_latest_cadastro_escolhe_registro_ativo_e_ultimo_snapshot(spark):
+    a, b = "33.333.333/0001-33", "44.444.444/0001-44"
+    rows = [
+        _cad(a, 9, "CANCELADA", "BOLSA", date(2025, 1, 1)),
+        _cad(a, 5, "ATIVO", "BOLSA", date(2010, 1, 1)),
+        _cad(a, 5, "ATIVO", "BALCÃO ORGANIZADO", date(2010, 1, 1)),
+        _cad(b, 1, "CANCELADA", "BOLSA", date(2001, 1, 1)),
+        _cad(b, 2, "CANCELADA", None, date(2015, 1, 1)),
+        _cad(b, 3, "ATIVO", "BOLSA", date(2000, 1, 1), snap=date(2026, 12, 1)),
+    ]
+    out = {r.cnpj: r for r in latest_cadastro(spark.createDataFrame(rows)).collect()}
+    assert len(out) == 2
+    assert (out[a].cd_cvm, out[a].situacao) == (5, "ATIVO")
+    assert out[a].tipo_mercado == "BALCÃO ORGANIZADO | BOLSA"
+    assert (out[b].cd_cvm, out[b].situacao) == (2, "CANCELADA")

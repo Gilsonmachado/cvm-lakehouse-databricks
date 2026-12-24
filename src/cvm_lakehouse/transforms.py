@@ -94,6 +94,41 @@ def cdc_sequence() -> Column:
     return F.struct("dt_refer", "versao", "snapshot")
 
 
+def latest_cadastro(df: DataFrame) -> DataFrame:
+    """Uma linha por CNPJ no snapshot mais recente do cadastro.
+
+    A CVM repete o CNPJ quando a companhia tem mais de um mercado ou registro.
+    Fica o registro ativo; em empate, a situação mais recente e o maior código CVM.
+    Os mercados de todos os registros ativos (ou de todos, se nenhum está ativo)
+    são reunidos em ``tipo_mercado``.
+    """
+    recente = df.withColumn("_ultimo", F.max("snapshot").over(Window.partitionBy()))
+    recente = recente.where(F.col("snapshot") == F.col("_ultimo")).drop("_ultimo")
+
+    ativo = F.coalesce(F.col("situacao") == "ATIVO", F.lit(False))
+    por_cnpj = Window.partitionBy("cnpj")
+    ordem = por_cnpj.orderBy(
+        F.col("_ativo").desc(),
+        F.col("dt_inicio_situacao").desc_nulls_last(),
+        F.col("cd_cvm").desc_nulls_last(),
+        F.col("tipo_mercado").asc_nulls_last(),
+    )
+    return (
+        recente.withColumn("_ativo", ativo)
+        .withColumn("_ordem", F.row_number().over(ordem))
+        .withColumn("_tem_ativo", F.max("_ativo").over(por_cnpj))
+        .withColumn(
+            "_mercados",
+            F.collect_set(
+                F.when(F.col("_ativo") == F.col("_tem_ativo"), F.col("tipo_mercado"))
+            ).over(por_cnpj),
+        )
+        .where(F.col("_ordem") == 1)
+        .withColumn("tipo_mercado", F.array_join(F.array_sort("_mercados"), " | "))
+        .drop("_ativo", "_ordem", "_tem_ativo", "_mercados")
+    )
+
+
 def pivot_fundamentals(statements: DataFrame) -> DataFrame:
     """Uma linha por companhia e exercício anual (DFP consolidada), com as contas-chave.
 
@@ -105,9 +140,10 @@ def pivot_fundamentals(statements: DataFrame) -> DataFrame:
         (F.col("tipo_doc") == "DFP")
         & (F.col("escopo") == "con")
         & F.col("cd_conta").isin(contas)
-        # resultado anual: começa em 1º de janeiro do ano do fim do exercício
+        # resultado anual pela duração, e não por começar em 1º de janeiro: algumas
+        # companhias fecham o exercício em fevereiro, março ou junho
         & (F.col("dt_ini_exerc").isNull()
-           | (F.col("dt_ini_exerc") == F.trunc("dt_fim_exerc", "year")))
+           | F.datediff("dt_fim_exerc", "dt_ini_exerc").between(350, 380))
     )
     cd_ancora, ds_ancora = CONTA_ANCORA
     aggs = [

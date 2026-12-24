@@ -25,6 +25,9 @@ CREATE CATALOG IF NOT EXISTS cvm_dev;
 CREATE CATALOG IF NOT EXISTS cvm_prod;
 ```
 
+Em workspaces com armazenamento padrão (Default Storage), crie por SQL ou pela interface:
+a API `databricks catalogs create` recusa a criação sem um local de armazenamento.
+
 Se o metastore não tiver armazenamento gerenciado padrão, inclua
 `MANAGED LOCATION 'abfss://<container>@<conta>.dfs.core.windows.net/<pasta>'`, usando uma
 external location já configurada com um Access Connector.
