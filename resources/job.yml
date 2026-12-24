@@ -3,11 +3,11 @@ resources:
     cvm_lakehouse_job:
       name: cvm_lakehouse_atualizacao
       max_concurrent_runs: 1
-      # A CVM atualiza os zips do ano corrente semanalmente.
+      # A CVM atualiza os zips do ano corrente semanalmente. Sem pause_status explícito:
+      # o alvo dev (mode: development) pausa a agenda e o prod a deixa ativa.
       schedule:
         quartz_cron_expression: "0 0 6 ? * MON"
         timezone_id: America/Sao_Paulo
-        pause_status: UNPAUSED
       tasks:
         - task_key: ingerir_cvm
           environment_key: padrao
