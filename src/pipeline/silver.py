@@ -2,6 +2,7 @@
 
 - ``demonstracoes``: AUTO CDC tipo 1. Fica a entrega mais recente de cada conta e
   período, o que trata reapresentações e versões refeitas pela companhia.
+- ``contas_conflitantes``: contas que a mesma entrega traz com valores diferentes.
 - ``companhias``: AUTO CDC tipo 2 (histórico) a partir do snapshot mais recente do
   cadastro, com uma linha por CNPJ e sem as colunas de dados pessoais.
 """
@@ -14,6 +15,7 @@ from cvm_lakehouse.schemas import CADASTRO_COLS, CADASTRO_COLS_PESSOAIS
 from cvm_lakehouse.transforms import (
     CDC_KEYS,
     cdc_sequence,
+    find_conflicts,
     latest_cadastro,
     normalize_statements,
 )
@@ -63,6 +65,21 @@ dp.create_auto_cdc_flow(
     sequence_by=cdc_sequence(),
     stored_as_scd_type=1,
 )
+
+
+@dp.materialized_view(
+    name=f"{SILVER}.contas_conflitantes",
+    comment=(
+        "Contas publicadas com mais de um valor na mesma entrega da CVM: menor, maior e o "
+        "valor adotado em demonstracoes."
+    ),
+    table_properties={"camada": "prata"},
+)
+def contas_conflitantes():
+    balanco = normalize_statements(spark.read.table(f"{BRONZE}.balanco"))
+    resultado = normalize_statements(spark.read.table(f"{BRONZE}.resultado"))
+    vigente = spark.read.table(f"{SILVER}.demonstracoes")
+    return find_conflicts(balanco.unionByName(resultado), vigente)
 
 
 _CADASTRO_PUBLICO = {

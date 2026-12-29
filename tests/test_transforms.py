@@ -16,6 +16,8 @@ from pyspark.sql import functions as F  # noqa: E402
 from cvm_lakehouse.schemas import BALANCO_COLS, RESULTADO_COLS  # noqa: E402
 from cvm_lakehouse.transforms import (  # noqa: E402
     credit_ratios,
+    find_conflicts,
+    flag_conflicts,
     latest_cadastro,
     normalize_statements,
     pivot_fundamentals,
@@ -204,3 +206,32 @@ def test_crescimento_ignora_exercicios_sobrepostos(spark):
     out = credit_ratios(spark.createDataFrame(rows)).orderBy("dt_fim_exerc").collect()
     assert [r.crescimento_receita for r in out[:2]] == [None, None]
     assert out[2].crescimento_receita == pytest.approx(0.1)
+
+
+def test_conflitos_so_da_entrega_vigente_e_marcados_no_exercicio(spark):
+    c = "88.888.888/0001-88"
+
+    def linha(conta, valor, versao=1, ano=2024):
+        base = _stmt(c, ano, conta, valor).asDict()
+        return Row(**base, demonstracao="BPP", periodo=f"|{ano}-12-31", versao=versao,
+                   dt_refer=date(ano, 12, 31), snapshot=date(2026, 12, 29))
+
+    schema = STMT_SCHEMA + (
+        ", demonstracao string, periodo string, versao int, dt_refer date, snapshot date"
+    )
+    norm = [
+        linha("2.03", "5"), linha("2.03", "9"),  # conflito vigente
+        linha("1", "7"), linha("1", "7"),  # repetida com o mesmo valor: não é conflito
+        linha("2.01", "1"), linha("2.01", "2"), linha("2.01", "3", versao=2),  # corrigida depois
+    ]
+    vigente = spark.createDataFrame(
+        [linha("2.03", "9"), linha("1", "7"), linha("2.01", "3", versao=2),
+         linha("1", "6", ano=2023)], schema)
+
+    conf = find_conflicts(spark.createDataFrame(norm, schema), vigente)
+    r, = conf.collect()
+    assert (r.cd_conta, r.menor_valor, r.maior_valor, r.valor_adotado) == ("2.03", 5, 9, 9)
+
+    fund = flag_conflicts(pivot_fundamentals(vigente), conf)
+    marcas = {x.ano: x.contas_em_conflito for x in fund.collect()}
+    assert marcas == {2024: ["patrimonio_liquido"], 2023: []}

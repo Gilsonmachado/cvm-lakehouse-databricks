@@ -129,6 +129,63 @@ def latest_cadastro(df: DataFrame) -> DataFrame:
     )
 
 
+def find_conflicts(normalized: DataFrame, current: DataFrame) -> DataFrame:
+    """Contas que a mesma entrega traz com valores diferentes.
+
+    A CVM não indica qual valor vale, e o CDC fica com um deles. Só entram conflitos da
+    entrega vigente na prata (``current``): se uma entrega posterior corrigiu a conta, o
+    conflito deixou de importar.
+    """
+    entrega = [*CDC_KEYS, "dt_refer", "versao", "snapshot"]
+    conflitos = (
+        normalized.groupBy(*entrega)
+        .agg(
+            F.count_distinct("valor_brl").alias("valores_distintos"),
+            F.min("valor_brl").alias("menor_valor"),
+            F.max("valor_brl").alias("maior_valor"),
+        )
+        .where(F.col("valores_distintos") > 1)
+    )
+    vigente = current.select(
+        *entrega,
+        "denominacao",
+        "ds_conta",
+        "dt_ini_exerc",
+        "dt_fim_exerc",
+        F.col("valor_brl").alias("valor_adotado"),
+    )
+    return conflitos.join(vigente, entrega)
+
+
+def _contas_do_exercicio(df: DataFrame) -> DataFrame:
+    """Contas-chave da DFP consolidada em exercícios anuais."""
+    return df.where(
+        (F.col("tipo_doc") == "DFP")
+        & (F.col("escopo") == "con")
+        & F.col("cd_conta").isin(list(CONTAS_EMPRESAS))
+        # balanço de abertura (1º de janeiro), publicado em reapresentações: não é exercício
+        & (F.date_format("dt_fim_exerc", "MM-dd") != "01-01")
+        # resultado anual pela duração, e não por começar em 1º de janeiro: algumas
+        # companhias fecham o exercício em fevereiro, março ou junho
+        & (F.col("dt_ini_exerc").isNull()
+           | F.datediff("dt_fim_exerc", "dt_ini_exerc").between(350, 380))
+    )
+
+
+def flag_conflicts(fund: DataFrame, conflicts: DataFrame) -> DataFrame:
+    """Acrescenta ``contas_em_conflito``: colunas do exercício com valor incerto na fonte."""
+    nome = F.create_map(*[F.lit(x) for par in CONTAS_EMPRESAS.items() for x in par])
+    por_exercicio = (
+        _contas_do_exercicio(conflicts)
+        .groupBy("cnpj", "dt_fim_exerc")
+        .agg(F.array_sort(F.collect_set(nome[F.col("cd_conta")])).alias("contas_em_conflito"))
+    )
+    vazio = F.array().cast("array<string>")
+    return fund.join(por_exercicio, ["cnpj", "dt_fim_exerc"], "left").withColumn(
+        "contas_em_conflito", F.coalesce("contas_em_conflito", vazio)
+    )
+
+
 def pivot_fundamentals(statements: DataFrame) -> DataFrame:
     """Uma linha por companhia e fim de exercício (DFP consolidada), com as contas-chave.
 
@@ -138,18 +195,7 @@ def pivot_fundamentals(statements: DataFrame) -> DataFrame:
     Usa agregação condicional em vez de ``pivot`` porque os códigos de conta têm
     ponto ("1.01") e virariam nomes de coluna ruins.
     """
-    contas = list(CONTAS_EMPRESAS)
-    base = statements.where(
-        (F.col("tipo_doc") == "DFP")
-        & (F.col("escopo") == "con")
-        & F.col("cd_conta").isin(contas)
-        # balanço de abertura (1º de janeiro), publicado em reapresentações: não é exercício
-        & (F.date_format("dt_fim_exerc", "MM-dd") != "01-01")
-        # resultado anual pela duração, e não por começar em 1º de janeiro: algumas
-        # companhias fecham o exercício em fevereiro, março ou junho
-        & (F.col("dt_ini_exerc").isNull()
-           | F.datediff("dt_fim_exerc", "dt_ini_exerc").between(350, 380))
-    )
+    base = _contas_do_exercicio(statements)
     # É do modelo "empresas" quem tem a 2.01 com a descrição esperada e nenhuma âncora
     # com outra descrição (a 3.05 pode faltar em quem não entregou a DRE anual).
     tem_passivo = F.lit(False)

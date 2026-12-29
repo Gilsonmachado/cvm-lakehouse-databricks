@@ -4,7 +4,7 @@ from pyspark import pipelines as dp
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
-from cvm_lakehouse.transforms import credit_ratios, pivot_fundamentals
+from cvm_lakehouse.transforms import credit_ratios, flag_conflicts, pivot_fundamentals
 
 spark = SparkSession.getActiveSession()
 
@@ -20,8 +20,10 @@ GOLD = f"{CATALOG}.{spark.conf.get('cvm.schema_gold')}"
     table_properties={"camada": "ouro"},
 )
 @dp.expect("ativo_total_positivo", "ativo_total > 0")
+@dp.expect("sem_contas_em_conflito", "size(contas_em_conflito) = 0")
 def fundamentos_anuais():
-    return pivot_fundamentals(spark.read.table(f"{SILVER}.demonstracoes"))
+    fundamentos = pivot_fundamentals(spark.read.table(f"{SILVER}.demonstracoes"))
+    return flag_conflicts(fundamentos, spark.read.table(f"{SILVER}.contas_conflitantes"))
 
 
 @dp.materialized_view(

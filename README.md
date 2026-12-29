@@ -24,7 +24,10 @@ flowchart LR
     L -->|Auto Loader| B[bronze<br/>balanco · resultado<br/>documentos · cadastro]
     B -->|expectativas +<br/>AUTO CDC tipo 1| S1[silver.demonstracoes]
     B -->|AUTO CDC tipo 2<br/>sem dados pessoais| S2[silver.companhias]
+    B --> S3[silver.contas_conflitantes]
+    S1 --> S3
     S1 --> G1[gold.fundamentos_anuais]
+    S3 --> G1
     G1 --> G2[gold.indicadores_credito]
     S2 --> G2
     G2 --> M[modelo de risco<br/>+ MLflow]
@@ -42,6 +45,7 @@ Carga das DFP de 2010 a 2026 (exercícios desde 2009) e do cadastro:
 |---|---|---|
 | bronze | `balanco` + `resultado` | 8.970.745 |
 | prata | `demonstracoes` | 4.806.646 |
+| prata | `contas_conflitantes` | 85 |
 | prata | `companhias` | 2.540 (2.535 companhias, 5 com mudança registrada) |
 | ouro | `fundamentos_anuais` | 7.076 |
 | ouro | `indicadores_credito` | 6.685 exercícios de 701 empresas não financeiras |
@@ -53,9 +57,9 @@ Carga das DFP de 2010 a 2026 (exercícios desde 2009) e do cadastro:
   linhas de cada arquivo (e uma cópia a mais dos arquivos de 2024 que a CVM republicou), e a
   camada prata tem exatamente uma linha por chave distinta.
 - **Repetição:** rodar o job de novo, sem arquivos novos, manteve todas as contagens.
-- **Limite conhecido:** em 159 casos a CVM traz a mesma conta com valores diferentes na mesma
-  entrega, sem indicar qual vale; a camada prata fica com um deles. Só 7 casos, de duas
-  companhias (arquivos de 2023 e 2025), estão em contas usadas pela camada ouro.
+- **Limite conhecido:** 85 contas de 11 companhias têm mais de um valor na entrega vigente da
+  CVM, sem indicação de qual vale. Ficam listadas em `silver.contas_conflitantes`, e a camada
+  ouro marca os 3 exercícios em que uma conta-chave foi afetada.
 
 ## Decisões de projeto
 
@@ -68,6 +72,7 @@ Carga das DFP de 2010 a 2026 (exercícios desde 2009) e do cadastro:
 | O cadastro traz nome, telefone e e-mail de responsáveis | Essas colunas ficam só na camada bronze (acesso restrito) e não passam para a camada prata. |
 | O cadastro repete o CNPJ de companhias com mais de um mercado ou registro | Fica uma linha por CNPJ, com prioridade para o registro ativo, e os mercados são reunidos. O histórico vem do AUTO CDC a partir de snapshot. |
 | Algumas companhias não fecham o ano em dezembro | O resultado anual é reconhecido pela duração do período (350 a 380 dias), não pela data de início. |
+| A CVM às vezes publica a mesma conta com valores diferentes na mesma entrega | O pipeline não escolhe em silêncio: a camada prata lista menor, maior e valor adotado, e a camada ouro traz `contas_em_conflito` por exercício, com uma expectativa que conta os casos. |
 | Reapresentações trazem o balanço de abertura (1º de janeiro) | Não conta como exercício na camada ouro. O crescimento só compara exercícios com um ano de distância. |
 | Mudança de layout pela CVM | A camada bronze lê com schema explícito e confere o cabeçalho (`enforceSchema=false`): o pipeline falha em vez de gravar colunas trocadas. |
 
@@ -134,7 +139,7 @@ python -c "import sys; sys.path.insert(0, 'src'); from cvm_lakehouse import inge
 - [x] Testes Spark no CI
 - [x] Primeira execução no Azure, com um ano de dados
 - [x] Carga desde 2010, conferida com a fonte
-- [ ] Marcar na camada prata as contas com valores conflitantes na fonte
+- [x] Marcar as contas com valores conflitantes na fonte
 - [ ] Carga do ITR
 - [ ] Deploy em `prod` por service principal, acionado por tag
 - [ ] Máscara de coluna e filtro de linha na camada bronze do cadastro
