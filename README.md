@@ -5,8 +5,8 @@ Pipeline de dados de ponta a ponta sobre os **dados abertos de companhias aberta
 com tudo definido como código e implantado por CI.
 
 > **Status: em construção.** O job roda de ponta a ponta no Azure Databricks (serverless),
-> no ambiente de desenvolvimento, com todas as DFP desde 2010. Faltam o ITR, o alvo de
-> produção e a ligação com o modelo de risco.
+> no ambiente de desenvolvimento, com as DFP desde 2010 e os ITR desde 2024, e a camada
+> ouro já alimenta o modelo de risco. Falta o alvo de produção.
 
 ## Por que este projeto
 
@@ -30,7 +30,8 @@ flowchart LR
     S3 --> G1
     G1 --> G2[gold.indicadores_credito]
     S2 --> G2
-    G2 --> M[modelo de risco<br/>+ MLflow]
+    B --> G3[gold.painel_risco]
+    G3 --> M[modelo de risco]
 ```
 
 Um **job** (Lakeflow Jobs) roda toda segunda-feira: a tarefa `ingerir_cvm` baixa os zips e,
@@ -39,27 +40,53 @@ Pipelines, serverless).
 
 ## Resultados medidos (29/12/2026)
 
-Carga das DFP de 2010 a 2026 (exercícios desde 2009) e do cadastro:
+Carga das DFP de 2010 a 2026 (exercícios desde 2009), dos ITR de 2024 a 2026 e do cadastro:
+
+| Camada | Tabela | DFP | ITR |
+|---|---|---|---|
+| bronze | `balanco` + `resultado` | 8.970.745 | 5.817.304 |
+| prata | `demonstracoes` | 4.806.646 | 3.912.633 |
+| prata | `contas_conflitantes` | 85 | 84 |
 
 | Camada | Tabela | Linhas |
 |---|---|---|
-| bronze | `balanco` + `resultado` | 8.970.745 |
-| prata | `demonstracoes` | 4.806.646 |
-| prata | `contas_conflitantes` | 85 |
 | prata | `companhias` | 2.540 (2.535 companhias, 5 com mudança registrada) |
 | ouro | `fundamentos_anuais` | 7.076 |
 | ouro | `indicadores_credito` | 6.685 exercícios de 701 empresas não financeiras |
+| ouro | `painel_risco` | 7.066 (inclui bancos e seguradoras) |
 
-- **Tempo:** 76 s de ingestão e 204 s de pipeline, em computação serverless.
+- **Tempo (ingestão + pipeline, serverless):** 76 s + 204 s na carga das DFP; 50 s + 153 s
+  na dos ITR.
 - **Custo de referência:** cerca de R$ 5 por duas execuções completas com um ano de dados,
   somadas aos testes de conferência (medido no Azure Cost Management).
 - **Conferência com a fonte:** calculada à parte, direto dos CSVs. A camada bronze tem as
   linhas de cada arquivo (e uma cópia a mais dos arquivos de 2024 que a CVM republicou), e a
   camada prata tem exatamente uma linha por chave distinta.
 - **Repetição:** rodar o job de novo, sem arquivos novos, manteve todas as contagens.
-- **Limite conhecido:** 85 contas de 11 companhias têm mais de um valor na entrega vigente da
-  CVM, sem indicação de qual vale. Ficam listadas em `silver.contas_conflitantes`, e a camada
+- **Limite conhecido:** 169 contas (85 na DFP, de 11 companhias, e 84 no ITR, de 3) têm mais de um
+  valor na entrega vigente da CVM, sem indicação de qual vale. Ficam listadas em `silver.contas_conflitantes`, e a camada
   ouro marca os 3 exercícios em que uma conta-chave foi afetada.
+
+## Efeito no modelo de risco
+
+O modelo foi ajustado de novo com `gold.painel_risco`, com o mesmo código e o mesmo corte
+temporal (treino até 2017, teste de 2018 a 2024). A tabela traz o AUC de teste com IC 95%.
+
+| Estágio | Entrada | Cox | Persistência (linha de base) |
+|---|---|---|---|
+| Stage 2 | painel publicado | 0,934 [0,913 – 0,953] | 0,902 [0,855 – 0,943] |
+| Stage 2 | `painel_risco` | 0,925 [0,898 – 0,948] | 0,910 [0,863 – 0,946] |
+| Stage 3 | painel publicado | 0,972 [0,956 – 0,987] | 0,929 [0,908 – 0,950] |
+| Stage 3 | `painel_risco` | 0,970 [0,954 – 0,984] | 0,932 [0,912 – 0,954] |
+
+- **O painel publicado tinha defeitos que o pipeline corrige.** O lucro vinha da DRA, cuja
+  linha 4.01 está zerada em muitas entregas: 407 exercícios com lucro zero, contra 107 na DRE.
+  Faltava também o patrimônio líquido de 121 exercícios.
+- **O desempenho quase não muda, mas a conclusão sim.** Com os dados corrigidos, os intervalos
+  do Cox e da linha de base se sobrepõem nos dois estágios, por margem mínima no Stage 3.
+- **Valor da época ou reapresentado?** O painel usa o valor publicado na época, para não levar
+  informação futura ao treino. Com os valores reapresentados, o AUC do Cox seria 0,923 e
+  0,967: neste caso, a diferença é pequena.
 
 ## Decisões de projeto
 
@@ -67,6 +94,7 @@ Carga das DFP de 2010 a 2026 (exercícios desde 2009) e do cadastro:
 |---|---|
 | A CVM republica o zip do ano corrente toda semana | Cada CSV só é gravado na landing se o SHA-256 mudou (manifesto). Rodar duas vezes não gera arquivos novos para o Auto Loader. |
 | Companhias reapresentam balanços e entregam novas versões | A camada prata usa AUTO CDC com chave conta + período e sequência `(dt_refer, versao, snapshot)`. O valor que fica é sempre o da entrega mais recente, inclusive o `PENÚLTIMO` reapresentado no ano seguinte. |
+| O modelo de risco precisa do que se sabia na data da previsão | `gold.painel_risco` parte da camada bronze e prefere a entrega do próprio exercício; a reapresentação só entra quando ela não existe. |
 | Escala em milhares ou unidades | Convertido para reais na camada prata (`valor_brl`, `decimal(38,2)`). |
 | Bancos e seguradoras usam outro plano de contas | A camada ouro identifica o modelo pela descrição das contas 2.01, 2.01.04 e 3.05 e calcula indicadores só para empresas não financeiras. |
 | O cadastro traz nome, telefone e e-mail de responsáveis | Essas colunas ficam só na camada bronze (acesso restrito) e não passam para a camada prata. |
@@ -140,8 +168,9 @@ python -c "import sys; sys.path.insert(0, 'src'); from cvm_lakehouse import inge
 - [x] Primeira execução no Azure, com um ano de dados
 - [x] Carga desde 2010, conferida com a fonte
 - [x] Marcar as contas com valores conflitantes na fonte
-- [ ] Carga do ITR
+- [x] Carga do ITR, conferida com a fonte
+- [x] Camada ouro alimentando o modelo de risco
 - [ ] Deploy em `prod` por service principal, acionado por tag
 - [ ] Máscara de coluna e filtro de linha na camada bronze do cadastro
 - [ ] Monitoramento da camada ouro (Lakehouse Monitoring) e alertas do job
-- [ ] Atributos da camada ouro alimentando o modelo de risco, com experimentos no MLflow
+- [ ] Registrar os experimentos do modelo no MLflow

@@ -4,11 +4,18 @@ from pyspark import pipelines as dp
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
-from cvm_lakehouse.transforms import credit_ratios, flag_conflicts, pivot_fundamentals
+from cvm_lakehouse.transforms import (
+    credit_ratios,
+    flag_conflicts,
+    normalize_statements,
+    pivot_fundamentals,
+    risk_panel,
+)
 
 spark = SparkSession.getActiveSession()
 
 CATALOG = spark.conf.get("cvm.catalog")
+BRONZE = f"{CATALOG}.{spark.conf.get('cvm.schema_bronze')}"
 SILVER = f"{CATALOG}.{spark.conf.get('cvm.schema_silver')}"
 GOLD = f"{CATALOG}.{spark.conf.get('cvm.schema_gold')}"
 
@@ -44,3 +51,20 @@ def indicadores_credito():
         .select("cnpj", "setor_atividade", "situacao", "situacao_emissor", "categoria_registro")
     )
     return credit_ratios(fundamentos).join(cadastro_atual, "cnpj", "left")
+
+
+@dp.materialized_view(
+    name=f"{GOLD}.painel_risco",
+    comment=(
+        "Entrada do modelo de risco: ativo, patrimônio líquido e lucro por companhia e ano, "
+        "com o valor publicado na época. Inclui bancos e seguradoras."
+    ),
+    cluster_by=["cnpj"],
+    table_properties={"camada": "ouro"},
+)
+@dp.expect("contas_completas", "patrimonio_liquido IS NOT NULL AND lucro_liquido IS NOT NULL")
+def painel_risco():
+    # Lê a bronze: a prata já descartou os valores originais que foram reapresentados.
+    balanco = normalize_statements(spark.read.table(f"{BRONZE}.balanco"))
+    resultado = normalize_statements(spark.read.table(f"{BRONZE}.resultado"))
+    return risk_panel(balanco.unionByName(resultado))

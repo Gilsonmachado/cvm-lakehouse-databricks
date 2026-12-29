@@ -257,3 +257,69 @@ def credit_ratios(fund: DataFrame) -> DataFrame:
             ),
         )
     )
+
+
+def risk_panel(normalized: DataFrame) -> DataFrame:
+    """Ativo, patrimônio líquido e lucro por companhia e ano, como publicados na época.
+
+    Entrada do modelo de risco. Ao contrário da camada prata, que guarda o valor mais
+    recente, aqui vale a entrega do próprio exercício (ULTIMO); o valor reapresentado no
+    ano seguinte (PENULTIMO) só entra quando ela não existe. Usar a reapresentação levaria
+    para o passado uma informação que ninguém tinha na data da previsão.
+
+    As contas são achadas pela descrição porque o código muda entre os planos de empresas,
+    bancos e seguradoras (o patrimônio líquido é 2.03, 2.07 ou 2.08). O lucro vem da DRE:
+    na DRA, a linha 4.01 está zerada em centenas de entregas de 2009 a 2011.
+    """
+    com, sem = "áàâãéêíóôõúç", "aaaaeeiooouc"
+    ds = F.translate(F.lower(F.trim("ds_conta")), com, sem)
+    conta = (
+        F.when((F.col("demonstracao") == "BPA") & (F.col("cd_conta") == "1"), "ativo_total")
+        .when(
+            (F.col("demonstracao") == "BPP") & (ds == "patrimonio liquido consolidado"),
+            "patrimonio_liquido",
+        )
+        .when(
+            (F.col("demonstracao") == "DRE")
+            & ds.startswith("lucro")
+            & ds.contains("consolidado do periodo")
+            & F.col("cd_conta").rlike(r"^3\.\d+$"),
+            "lucro_liquido",
+        )
+    )
+    linhas = (
+        normalized.where(
+            (F.col("tipo_doc") == "DFP")
+            & (F.col("escopo") == "con")
+            & (F.date_format("dt_fim_exerc", "MM-dd") != "01-01")
+        )
+        .withColumn("_conta", conta)
+        .where(F.col("_conta").isNotNull())
+        .withColumn("ano", F.year("dt_fim_exerc"))
+    )
+    preferencia = Window.partitionBy("cnpj", "ano", "_conta").orderBy(
+        (F.col("ordem_exerc") == "ULTIMO").desc(),
+        F.col("dt_fim_exerc").desc(),
+        F.col("dt_refer").desc(),
+        F.col("versao").desc(),
+        F.col("snapshot").desc(),
+        F.datediff("dt_fim_exerc", "dt_ini_exerc").desc(),
+        F.col("valor_brl"),
+    )
+    escolhida = linhas.withColumn("_n", F.row_number().over(preferencia)).where("_n = 1")
+
+    def valor(nome: str) -> Column:
+        return F.max(F.when(F.col("_conta") == nome, F.col("valor_brl"))).alias(nome)
+
+    return (
+        escolhida.groupBy("cnpj", "ano")
+        .agg(
+            F.max_by("denominacao", "dt_refer").alias("denominacao"),
+            F.max("dt_fim_exerc").alias("dt_fim_exerc"),
+            valor("ativo_total"),
+            valor("patrimonio_liquido"),
+            valor("lucro_liquido"),
+            F.max(F.col("ordem_exerc") == "PENULTIMO").alias("usa_reapresentacao"),
+        )
+        .withColumn("passivo_total", F.col("ativo_total") - F.col("patrimonio_liquido"))
+    )

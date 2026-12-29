@@ -21,6 +21,7 @@ from cvm_lakehouse.transforms import (  # noqa: E402
     latest_cadastro,
     normalize_statements,
     pivot_fundamentals,
+    risk_panel,
     source_metadata,
 )
 
@@ -235,3 +236,35 @@ def test_conflitos_so_da_entrega_vigente_e_marcados_no_exercicio(spark):
     fund = flag_conflicts(pivot_fundamentals(vigente), conf)
     marcas = {x.ano: x.contas_em_conflito for x in fund.collect()}
     assert marcas == {2024: ["patrimonio_liquido"], 2023: []}
+
+
+def test_painel_risco_usa_o_valor_da_epoca(spark):
+    b = "99.999.999/0001-99"
+    PL, LUCRO = "Patrimônio Líquido Consolidado", "Lucro ou Prejuízo Líquido Consolidado do Período"
+
+    def linha(demo, conta, ds, valor, ano=2023, refer=2023, ordem="ULTIMO", versao=1):
+        ini = date(ano, 1, 1) if demo in ("DRE", "DRA") else None
+        return Row(cnpj=b, denominacao=f"BANCO {refer}", tipo_doc="DFP", demonstracao=demo,
+                   escopo="con", dt_refer=date(refer, 12, 31), versao=versao, dt_ini_exerc=ini,
+                   dt_fim_exerc=date(ano, 12, 31), ordem_exerc=ordem, cd_conta=conta, ds_conta=ds,
+                   valor_brl=Decimal(valor), snapshot=date(2026, 12, 29))
+
+    rows = [
+        linha("BPA", "1", "Ativo Total", "90"),
+        linha("BPA", "1", "Ativo Total", "100", versao=2),
+        linha("BPA", "1", "Ativo Total", "70", refer=2024, ordem="PENULTIMO"),  # reapresentado
+        linha("BPP", "2.07", PL, "30"),
+        linha("DRE", "3.11", LUCRO, "-5"),
+        linha("DRE", "3.11.01", "Atribuído a Sócios da Empresa Controladora", "-4"),
+        linha("DRA", "4.01", "Lucro Líquido Consolidado do Período", "0"),
+        linha("BPA", "1", "Ativo Total", "60", ano=2022, ordem="PENULTIMO"),  # sem entrega própria
+    ]
+    schema = (
+        "cnpj string, denominacao string, tipo_doc string, demonstracao string, escopo string, "
+        "dt_refer date, versao int, dt_ini_exerc date, dt_fim_exerc date, ordem_exerc string, "
+        "cd_conta string, ds_conta string, valor_brl decimal(38,2), snapshot date"
+    )
+    antes, atual = risk_panel(spark.createDataFrame(rows, schema)).orderBy("ano").collect()
+    assert (atual.ativo_total, atual.patrimonio_liquido, atual.lucro_liquido) == (100, 30, -5)
+    assert atual.passivo_total == 70 and atual.usa_reapresentacao is False
+    assert (antes.ano, antes.ativo_total, antes.usa_reapresentacao) == (2022, 60, True)
