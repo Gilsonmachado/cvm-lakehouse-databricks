@@ -57,9 +57,41 @@ Com isso, todo push na `main` valida e implanta o alvo `dev`.
 
 ## 6. Produção
 
-O alvo `prod` roda como o service principal (`run_as`) e dá leitura da camada ouro ao grupo
-`analistas_cvm`. Crie o grupo e informe o Application ID:
+O alvo `prod` usa o catálogo `cvm_prod` e roda como um service principal (`run_as`), sem
+depender do usuário de quem implanta.
 
-```bash
-databricks bundle deploy -t prod --var="service_principal_prod=<application-id>"
-```
+1. Crie o service principal. Para o `run_as` ele não precisa de segredo:
+
+   ```bash
+   databricks service-principals create --display-name sp-cvm-lakehouse-prod --active
+   ```
+
+   Ative também **Workspace access** nas configurações dele (Settings → Identity and access →
+   Service principals → Configurations). Sem isso, o job falha antes de começar.
+
+2. Dê a ele acesso ao catálogo:
+
+   ```sql
+   GRANT USE CATALOG, USE SCHEMA, SELECT, MODIFY, CREATE TABLE, CREATE MATERIALIZED VIEW,
+         READ VOLUME, WRITE VOLUME ON CATALOG cvm_prod TO `<application-id>`;
+   ```
+
+3. Dê a quem implanta o papel **Service Principal User** nesse service principal
+   (Settings → Identity and access → Service principals → Permissions). Ser o criador não
+   basta: sem o papel, o deploy falha com `PERMISSION_DENIED`. A permissão pode levar alguns
+   segundos para valer.
+4. Implante, informando quem lê a camada ouro:
+
+   ```bash
+   databricks bundle deploy -t prod \
+     --var="service_principal_prod=<application-id>" \
+     --var="grupo_analistas=<grupo da conta ou usuário>"
+   databricks bundle run cvm_lakehouse_job -t prod \
+     --var="service_principal_prod=<application-id>"
+   ```
+
+A agenda semanal nasce pausada, para não gerar custo recorrente. Para ligá-la, inclua
+`--var="agenda_prod=UNPAUSED"` no deploy.
+
+A pasta `/Workspace/Shared` pode ser alterada por qualquer usuário do workspace. Com mais de
+uma pessoa, mude o `root_path` do alvo `prod` para uma pasta restrita.

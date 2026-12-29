@@ -4,9 +4,9 @@ Pipeline de dados de ponta a ponta sobre os **dados abertos de companhias aberta
 (DFP anual, ITR trimestral e cadastro), em arquitetura medalhão no Azure Databricks,
 com tudo definido como código e implantado por CI.
 
-> **Status: em construção.** O job roda de ponta a ponta no Azure Databricks (serverless),
-> no ambiente de desenvolvimento, com as DFP desde 2010 e os ITR desde 2024, e a camada
-> ouro já alimenta o modelo de risco. Falta o alvo de produção.
+> **Status:** em produção no Azure Databricks (serverless), com as DFP desde 2010 e os ITR
+> desde 2024. O job roda como service principal, e a camada ouro alimenta o modelo de risco.
+> A agenda semanal está pausada para não gerar custo.
 
 ## Por que este projeto
 
@@ -34,13 +34,13 @@ flowchart LR
     G3 --> M[modelo de risco]
 ```
 
-Um **job** (Lakeflow Jobs) roda toda segunda-feira: a tarefa `ingerir_cvm` baixa os zips e,
+Um **job** (Lakeflow Jobs) tem agenda para toda segunda-feira: a tarefa `ingerir_cvm` baixa os zips e,
 se ela termina bem, a tarefa `atualizar_medalhao` atualiza o pipeline (Lakeflow Declarative
 Pipelines, serverless).
 
 ## Resultados medidos (29/12/2026)
 
-Carga das DFP de 2010 a 2026 (exercícios desde 2009), dos ITR de 2024 a 2026 e do cadastro:
+Ambiente de desenvolvimento. Carga das DFP de 2010 a 2026 (exercícios desde 2009), dos ITR de 2024 a 2026 e do cadastro:
 
 | Camada | Tabela | DFP | ITR |
 |---|---|---|---|
@@ -57,6 +57,8 @@ Carga das DFP de 2010 a 2026 (exercícios desde 2009), dos ITR de 2024 a 2026 e 
 
 - **Tempo (ingestão + pipeline, serverless):** 76 s + 204 s na carga das DFP; 50 s + 153 s
   na dos ITR.
+- **Produção:** carga completa em 83 s + 203 s. As três tabelas da camada ouro são idênticas
+  às de desenvolvimento, linha a linha.
 - **Custo de referência:** cerca de R$ 5 por duas execuções completas com um ano de dados,
   somadas aos testes de conferência (medido no Azure Cost Management).
 - **Conferência com a fonte:** calculada à parte, direto dos CSVs. A camada bronze tem as
@@ -171,7 +173,8 @@ python -c "import sys; sys.path.insert(0, 'src'); from cvm_lakehouse import inge
 - [x] Marcar as contas com valores conflitantes na fonte
 - [x] Carga do ITR, conferida com a fonte
 - [x] Camada ouro alimentando o modelo de risco
-- [ ] Deploy em `prod` por service principal, acionado por tag
+- [x] Produção rodando como service principal
+- [ ] Deploy em `prod` pelo CI, acionado por tag
 - [ ] Máscara de coluna e filtro de linha na camada bronze do cadastro
 - [ ] Monitoramento da camada ouro (Lakehouse Monitoring) e alertas do job
 - [ ] Registrar os experimentos do modelo no MLflow

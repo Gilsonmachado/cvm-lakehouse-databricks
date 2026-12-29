@@ -23,11 +23,14 @@ variables:
     description: Anos dos zips ITR a baixar (vazio desliga o ITR).
     default: "2024-"
   grupo_analistas:
-    description: Grupo com leitura na camada ouro em produção.
+    description: Grupo (ou usuário) com leitura na camada ouro em produção.
     default: analistas_cvm
   service_principal_prod:
     description: Application ID do service principal que roda o job em produção.
     default: ""
+  agenda_prod:
+    description: Agenda semanal em produção. PAUSED (padrão, sem custo recorrente) ou UNPAUSED.
+    default: PAUSED
 
 targets:
   dev:
@@ -44,6 +47,18 @@ targets:
     run_as:
       service_principal_name: ${var.service_principal_prod}
     resources:
+      jobs:
+        cvm_lakehouse_job:
+          schedule:
+            quartz_cron_expression: "0 0 6 ? * MON"
+            timezone_id: America/Sao_Paulo
+            pause_status: ${var.agenda_prod}
+      pipelines:
+        cvm_lakehouse:
+          # O run_as não basta: a tarefa do job precisa de permissão explícita no pipeline.
+          permissions:
+            - service_principal_name: ${var.service_principal_prod}
+              level: CAN_RUN
       schemas:
         gold:
           grants:
