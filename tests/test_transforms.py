@@ -76,6 +76,9 @@ def test_normalize_resultado_tem_periodo_com_inicio(spark):
     assert out.periodo == "2024-01-01|2024-12-31"
 
 
+EBIT = "Resultado Antes do Resultado Financeiro e dos Tributos"
+
+
 def _stmt(cnpj, ano, conta, valor, ds="x", dt_ini=None, tipo="DFP", escopo="con"):
     return Row(cnpj=cnpj, cd_cvm=1, denominacao="EMP", tipo_doc=tipo, escopo=escopo,
                dt_fim_exerc=date(ano, 12, 31), dt_ini_exerc=dt_ini, cd_conta=conta,
@@ -91,11 +94,11 @@ def test_pivot_e_indicadores(spark):
             _stmt(c, ano, "1.01", "2000"),
             _stmt(c, ano, "1.01.01", "300"),
             _stmt(c, ano, "2.01", "1000", ds="Passivo Circulante"),
-            _stmt(c, ano, "2.01.04", "400"),
+            _stmt(c, ano, "2.01.04", "400", ds="Empréstimos e Financiamentos"),
             _stmt(c, ano, "2.02.01", "600"),
             _stmt(c, ano, "2.03", "2500"),
             _stmt(c, ano, "3.01", receita, dt_ini=date(ano, 1, 1)),
-            _stmt(c, ano, "3.05", "200", dt_ini=date(ano, 1, 1)),
+            _stmt(c, ano, "3.05", "200", ds=EBIT, dt_ini=date(ano, 1, 1)),
             _stmt(c, ano, "3.11", "100", dt_ini=date(ano, 1, 1)),
         ]
     # ruído que deve ser ignorado: ITR, individual e DRE de período parcial
@@ -160,3 +163,37 @@ def test_latest_cadastro_escolhe_registro_ativo_e_ultimo_snapshot(spark):
     assert (out[a].cd_cvm, out[a].situacao) == (5, "ATIVO")
     assert out[a].tipo_mercado == "BALCÃO ORGANIZADO | BOLSA"
     assert (out[b].cd_cvm, out[b].situacao) == (2, "CANCELADA")
+
+
+def test_seguradora_fica_fora_do_modelo_empresas(spark):
+    s = "55.555.555/0001-55"
+    rows = [
+        _stmt(s, 2024, "2.01", "10", ds="Passivo Circulante"),
+        _stmt(s, 2024, "2.01.04", "8", ds="Provisões Técnicas"),
+        _stmt(s, 2024, "3.05", "1", ds="Outras Receitas e Despesas Operacionais",
+              dt_ini=date(2024, 1, 1)),
+    ]
+    assert pivot_fundamentals(spark.createDataFrame(rows)).first().modelo_empresas is False
+    # sem DRE anual, as provisões técnicas bastam para reconhecer a seguradora
+    assert pivot_fundamentals(spark.createDataFrame(rows[:2])).first().modelo_empresas is False
+
+
+def test_balanco_de_abertura_nao_e_exercicio(spark):
+    rows = [_stmt("77.777.777/0001-77", 2024, "1", "10")]
+    abertura = Row(**{**rows[0].asDict(), "dt_fim_exerc": date(2024, 1, 1)})
+    out = pivot_fundamentals(spark.createDataFrame([*rows, abertura])).collect()
+    assert [r.dt_fim_exerc for r in out] == [date(2024, 12, 31)]
+
+
+def test_crescimento_ignora_exercicios_sobrepostos(spark):
+    def f(fim, receita):
+        return Row(cnpj="66.666.666/0001-66", dt_fim_exerc=fim, ano=fim.year, modelo_empresas=True,
+                   receita_liquida=Decimal(receita), lucro_liquido=Decimal(1), ebit=Decimal(1),
+                   ativo_total=Decimal(1), ativo_circulante=Decimal(1), passivo_circulante=Decimal(1),
+                   patrimonio_liquido=Decimal(1), caixa_equivalentes=Decimal(1),
+                   emprestimos_cp=Decimal(1), emprestimos_lp=Decimal(1))
+    # mudou o fechamento de dezembro para março
+    rows = [f(date(2022, 12, 31), 100), f(date(2023, 3, 31), 110), f(date(2024, 3, 31), 121)]
+    out = credit_ratios(spark.createDataFrame(rows)).orderBy("dt_fim_exerc").collect()
+    assert [r.crescimento_receita for r in out[:2]] == [None, None]
+    assert out[2].crescimento_receita == pytest.approx(0.1)

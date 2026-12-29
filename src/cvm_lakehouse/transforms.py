@@ -9,7 +9,7 @@ from __future__ import annotations
 from pyspark.sql import Column, DataFrame, Window
 from pyspark.sql import functions as F
 
-from cvm_lakehouse.accounts import CONTA_ANCORA, CONTAS_EMPRESAS
+from cvm_lakehouse.accounts import CONTAS_ANCORA, CONTAS_EMPRESAS
 
 _SNAPSHOT_RE = r"snapshot=(\d{4}-\d{2}-\d{2})"
 _FILE_RE = r"(dfp|itr)_cia_aberta_([A-Z][A-Z_]*?)_(con|ind)_(\d{4})\.csv$"
@@ -130,7 +130,10 @@ def latest_cadastro(df: DataFrame) -> DataFrame:
 
 
 def pivot_fundamentals(statements: DataFrame) -> DataFrame:
-    """Uma linha por companhia e exercício anual (DFP consolidada), com as contas-chave.
+    """Uma linha por companhia e fim de exercício (DFP consolidada), com as contas-chave.
+
+    A chave é (cnpj, dt_fim_exerc): quem muda a data do exercício pode ter dois
+    fechamentos no mesmo ano.
 
     Usa agregação condicional em vez de ``pivot`` porque os códigos de conta têm
     ponto ("1.01") e virariam nomes de coluna ruins.
@@ -140,12 +143,22 @@ def pivot_fundamentals(statements: DataFrame) -> DataFrame:
         (F.col("tipo_doc") == "DFP")
         & (F.col("escopo") == "con")
         & F.col("cd_conta").isin(contas)
+        # balanço de abertura (1º de janeiro), publicado em reapresentações: não é exercício
+        & (F.date_format("dt_fim_exerc", "MM-dd") != "01-01")
         # resultado anual pela duração, e não por começar em 1º de janeiro: algumas
         # companhias fecham o exercício em fevereiro, março ou junho
         & (F.col("dt_ini_exerc").isNull()
            | F.datediff("dt_fim_exerc", "dt_ini_exerc").between(350, 380))
     )
-    cd_ancora, ds_ancora = CONTA_ANCORA
+    # É do modelo "empresas" quem tem a 2.01 com a descrição esperada e nenhuma âncora
+    # com outra descrição (a 3.05 pode faltar em quem não entregou a DRE anual).
+    tem_passivo = F.lit(False)
+    outra_descricao = F.lit(False)
+    for codigo, descricao in CONTAS_ANCORA.items():
+        e_conta = F.col("cd_conta") == codigo
+        outra_descricao = outra_descricao | (e_conta & (F.col("ds_conta") != descricao))
+        if codigo == "2.01":
+            tem_passivo = e_conta & (F.col("ds_conta") == descricao)
     aggs = [
         F.max(F.when(F.col("cd_conta") == codigo, F.col("valor_brl"))).alias(nome)
         for codigo, nome in CONTAS_EMPRESAS.items()
@@ -155,9 +168,7 @@ def pivot_fundamentals(statements: DataFrame) -> DataFrame:
         .agg(
             F.max("cd_cvm").alias("cd_cvm"),
             F.max("denominacao").alias("denominacao"),
-            F.max(
-                (F.col("cd_conta") == cd_ancora) & (F.col("ds_conta") == ds_ancora)
-            ).alias("modelo_empresas"),
+            (F.max(tem_passivo) & ~F.max(outra_descricao)).alias("modelo_empresas"),
             *aggs,
         )
         .withColumn("ano", F.year("dt_fim_exerc"))
@@ -165,14 +176,14 @@ def pivot_fundamentals(statements: DataFrame) -> DataFrame:
 
 
 def credit_ratios(fund: DataFrame) -> DataFrame:
-    """Indicadores de crédito por companhia-ano (só modelo de empresas não financeiras)."""
+    """Indicadores de crédito por companhia e exercício (só modelo de empresas não financeiras)."""
     f = fund.where(F.col("modelo_empresas"))
     divida_bruta = F.coalesce("emprestimos_cp", F.lit(0)) + F.coalesce("emprestimos_lp", F.lit(0))
     pl = F.col("patrimonio_liquido")
     ebit = F.col("ebit")
     janela = Window.partitionBy("cnpj").orderBy("dt_fim_exerc")
     receita_ant = F.lag("receita_liquida").over(janela)
-    ano_ant = F.lag("ano").over(janela)
+    fim_ant = F.lag("dt_fim_exerc").over(janela)
 
     return (
         f.withColumn("divida_bruta", divida_bruta)
@@ -190,11 +201,12 @@ def credit_ratios(fund: DataFrame) -> DataFrame:
             "divida_liquida_ebit", F.when(ebit > 0, safe_div(F.col("divida_liquida"), ebit))
         )
         .withColumn("pl_negativo", pl <= 0)
-        # crescimento só entre anos consecutivos, para não comparar com lacunas
+        # crescimento só entre exercícios com um ano de distância, para não comparar
+        # com lacunas nem com períodos sobrepostos
         .withColumn(
             "crescimento_receita",
             F.when(
-                ano_ant == F.col("ano") - 1,
+                F.datediff("dt_fim_exerc", fim_ant).between(350, 380),
                 safe_div(F.col("receita_liquida") - receita_ant, F.abs(receita_ant)),
             ),
         )

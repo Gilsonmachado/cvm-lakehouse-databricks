@@ -27,7 +27,7 @@ def fundamentos_anuais():
 @dp.materialized_view(
     name=f"{GOLD}.indicadores_credito",
     comment=(
-        "Indicadores de crédito por companhia-ano, empresas não financeiras, "
+        "Indicadores de crédito por companhia e exercício, empresas não financeiras, "
         "com setor e situação atuais do cadastro."
     ),
     cluster_by=["cnpj"],

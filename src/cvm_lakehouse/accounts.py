@@ -2,7 +2,7 @@
 
 Os códigos valem para o modelo de DFP de empresas não financeiras. Bancos e
 seguradoras usam outro modelo (por exemplo, 2.01 é "Passivos Financeiros ao Valor
-Justo" num banco), então a camada ouro identifica o modelo pela descrição de uma conta
+Justo" num banco), então a camada ouro identifica o modelo pela descrição de contas
 âncora e calcula indicadores só para empresas não financeiras.
 """
 
@@ -21,5 +21,10 @@ CONTAS_EMPRESAS: dict[str, str] = {
     "3.11": "lucro_liquido",
 }
 
-# Conta âncora que separa o modelo "empresas" dos modelos de instituições financeiras.
-CONTA_ANCORA = ("2.01", "Passivo Circulante")
+# Descrições que o modelo "empresas" usa nestas contas. A 2.01 separa os bancos; as
+# outras separam as seguradoras, que também têm "Passivo Circulante" na 2.01.
+CONTAS_ANCORA: dict[str, str] = {
+    "2.01": "Passivo Circulante",
+    "2.01.04": "Empréstimos e Financiamentos",
+    "3.05": "Resultado Antes do Resultado Financeiro e dos Tributos",
+}

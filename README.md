@@ -5,8 +5,8 @@ Pipeline de dados de ponta a ponta sobre os **dados abertos de companhias aberta
 com tudo definido como código e implantado por CI.
 
 > **Status: em construção.** O job roda de ponta a ponta no Azure Databricks (serverless),
-> no ambiente de desenvolvimento, com a DFP de 2024 e o cadastro. Faltam a carga desde 2010
-> e a medição de custo.
+> no ambiente de desenvolvimento, com todas as DFP desde 2010. Faltam o ITR, o alvo de
+> produção e a ligação com o modelo de risco.
 
 ## Por que este projeto
 
@@ -34,23 +34,28 @@ Um **job** (Lakeflow Jobs) roda toda segunda-feira: a tarefa `ingerir_cvm` baixa
 se ela termina bem, a tarefa `atualizar_medalhao` atualiza o pipeline (Lakeflow Declarative
 Pipelines, serverless).
 
-## Primeira execução (23/12/2026, só DFP 2024 e cadastro)
+## Resultados medidos (29/12/2026)
+
+Carga das DFP de 2010 a 2026 (exercícios desde 2009) e do cadastro:
 
 | Camada | Tabela | Linhas |
 |---|---|---|
-| bronze | `balanco` + `resultado` | 622.134 |
-| bronze | `cadastro` | 2.682 |
-| prata | `demonstracoes` | 618.164 |
-| prata | `companhias` | 2.535 |
-| ouro | `indicadores_credito` | 900 companhia-ano |
+| bronze | `balanco` + `resultado` | 8.970.745 |
+| prata | `demonstracoes` | 4.806.646 |
+| prata | `companhias` | 2.540 (2.535 companhias, 5 com mudança registrada) |
+| ouro | `fundamentos_anuais` | 7.076 |
+| ouro | `indicadores_credito` | 6.685 exercícios de 701 empresas não financeiras |
 
-- **Tempo:** 37 s de ingestão e 103 s de pipeline.
-- **Conferência com a fonte:** a camada bronze tem o mesmo número de linhas dos CSVs em cada
-  demonstração, e a camada prata tem exatamente uma linha por chave distinta dos arquivos.
+- **Tempo:** 76 s de ingestão e 204 s de pipeline, em computação serverless.
+- **Custo de referência:** cerca de R$ 5 por duas execuções completas com um ano de dados,
+  somadas aos testes de conferência (medido no Azure Cost Management).
+- **Conferência com a fonte:** calculada à parte, direto dos CSVs. A camada bronze tem as
+  linhas de cada arquivo (e uma cópia a mais dos arquivos de 2024 que a CVM republicou), e a
+  camada prata tem exatamente uma linha por chave distinta.
 - **Repetição:** rodar o job de novo, sem arquivos novos, manteve todas as contagens.
-- **Limite conhecido:** na DFP individual de 2024, uma companhia publicou 5 contas repetidas
-  com valores diferentes na mesma entrega; a camada prata fica com um deles. A camada ouro
-  usa só as consolidadas e não é afetada.
+- **Limite conhecido:** em 159 casos a CVM traz a mesma conta com valores diferentes na mesma
+  entrega, sem indicar qual vale; a camada prata fica com um deles. Só 7 casos, de duas
+  companhias (arquivos de 2023 e 2025), estão em contas usadas pela camada ouro.
 
 ## Decisões de projeto
 
@@ -59,10 +64,11 @@ Pipelines, serverless).
 | A CVM republica o zip do ano corrente toda semana | Cada CSV só é gravado na landing se o SHA-256 mudou (manifesto). Rodar duas vezes não gera arquivos novos para o Auto Loader. |
 | Companhias reapresentam balanços e entregam novas versões | A camada prata usa AUTO CDC com chave conta + período e sequência `(dt_refer, versao, snapshot)`. O valor que fica é sempre o da entrega mais recente, inclusive o `PENÚLTIMO` reapresentado no ano seguinte. |
 | Escala em milhares ou unidades | Convertido para reais na camada prata (`valor_brl`, `decimal(38,2)`). |
-| Bancos e seguradoras usam outro plano de contas | A camada ouro identifica o modelo pela conta 2.01 e calcula indicadores só para empresas não financeiras. |
+| Bancos e seguradoras usam outro plano de contas | A camada ouro identifica o modelo pela descrição das contas 2.01, 2.01.04 e 3.05 e calcula indicadores só para empresas não financeiras. |
 | O cadastro traz nome, telefone e e-mail de responsáveis | Essas colunas ficam só na camada bronze (acesso restrito) e não passam para a camada prata. |
 | O cadastro repete o CNPJ de companhias com mais de um mercado ou registro | Fica uma linha por CNPJ, com prioridade para o registro ativo, e os mercados são reunidos. O histórico vem do AUTO CDC a partir de snapshot. |
 | Algumas companhias não fecham o ano em dezembro | O resultado anual é reconhecido pela duração do período (350 a 380 dias), não pela data de início. |
+| Reapresentações trazem o balanço de abertura (1º de janeiro) | Não conta como exercício na camada ouro. O crescimento só compara exercícios com um ano de distância. |
 | Mudança de layout pela CVM | A camada bronze lê com schema explícito e confere o cabeçalho (`enforceSchema=false`): o pipeline falha em vez de gravar colunas trocadas. |
 
 ## Competências do DP-750 cobertas
@@ -127,7 +133,9 @@ python -c "import sys; sys.path.insert(0, 'src'); from cvm_lakehouse import inge
 
 - [x] Testes Spark no CI
 - [x] Primeira execução no Azure, com um ano de dados
-- [ ] Carga desde 2010, com tempos, volume por camada e custo
+- [x] Carga desde 2010, conferida com a fonte
+- [ ] Marcar na camada prata as contas com valores conflitantes na fonte
+- [ ] Carga do ITR
 - [ ] Deploy em `prod` por service principal, acionado por tag
 - [ ] Máscara de coluna e filtro de linha na camada bronze do cadastro
 - [ ] Monitoramento da camada ouro (Lakehouse Monitoring) e alertas do job
