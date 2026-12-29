@@ -270,6 +270,9 @@ def risk_panel(normalized: DataFrame) -> DataFrame:
     As contas são achadas pela descrição porque o código muda entre os planos de empresas,
     bancos e seguradoras (o patrimônio líquido é 2.03, 2.07 ou 2.08). O lucro vem da DRE:
     na DRA, a linha 4.01 está zerada em centenas de entregas de 2009 a 2011.
+
+    Valor que a própria entrega contradiz é descartado: vale a próxima entrega disponível
+    e, se não houver, a conta fica nula.
     """
     com, sem = "áàâãéêíóôõúç", "aaaaeeiooouc"
     ds = F.translate(F.lower(F.trim("ds_conta")), com, sem)
@@ -297,6 +300,12 @@ def risk_panel(normalized: DataFrame) -> DataFrame:
         .where(F.col("_conta").isNotNull())
         .withColumn("ano", F.year("dt_fim_exerc"))
     )
+    entrega = Window.partitionBy(
+        "cnpj", "_conta", "dt_refer", "versao", "snapshot", "dt_ini_exerc", "dt_fim_exerc"
+    )
+    linhas = linhas.withColumn(
+        "_conflito", F.min("valor_brl").over(entrega) != F.max("valor_brl").over(entrega)
+    ).where(~F.col("_conflito"))
     preferencia = Window.partitionBy("cnpj", "ano", "_conta").orderBy(
         (F.col("ordem_exerc") == "ULTIMO").desc(),
         F.col("dt_fim_exerc").desc(),

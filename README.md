@@ -69,21 +69,22 @@ Carga das DFP de 2010 a 2026 (exercícios desde 2009), dos ITR de 2024 a 2026 e 
 
 ## Efeito no modelo de risco
 
-O modelo foi ajustado de novo com `gold.painel_risco`, com o mesmo código e o mesmo corte
-temporal (treino até 2017, teste de 2018 a 2024). A tabela traz o AUC de teste com IC 95%.
+O modelo foi ajustado de novo com os dados de `gold.painel_risco`, com o mesmo corte temporal
+(treino até 2017, teste de 2018 a 2024). AUC de teste com IC 95%:
 
 | Estágio | Entrada | Cox | Persistência (linha de base) |
 |---|---|---|---|
-| Stage 2 | painel publicado | 0,934 [0,913 – 0,953] | 0,902 [0,855 – 0,943] |
-| Stage 2 | `painel_risco` | 0,925 [0,898 – 0,948] | 0,910 [0,863 – 0,946] |
-| Stage 3 | painel publicado | 0,972 [0,956 – 0,987] | 0,929 [0,908 – 0,950] |
-| Stage 3 | `painel_risco` | 0,970 [0,954 – 0,984] | 0,932 [0,912 – 0,954] |
+| Stage 2 | painel antigo | 0,934 [0,913 – 0,953] | 0,902 [0,855 – 0,943] |
+| Stage 2 | `painel_risco` | 0,925 [0,897 – 0,948] | 0,910 [0,866 – 0,945] |
+| Stage 3 | painel antigo | 0,972 [0,956 – 0,987] | 0,929 [0,908 – 0,950] |
+| Stage 3 | `painel_risco` | 0,971 [0,952 – 0,984] | 0,932 [0,908 – 0,953] |
 
-- **O painel publicado tinha defeitos que o pipeline corrige.** O lucro vinha da DRA, cuja
-  linha 4.01 está zerada em muitas entregas: 407 exercícios com lucro zero, contra 107 na DRE.
-  Faltava também o patrimônio líquido de 121 exercícios.
-- **O desempenho quase não muda, mas a conclusão sim.** Com os dados corrigidos, os intervalos
-  do Cox e da linha de base se sobrepõem nos dois estágios, por margem mínima no Stage 3.
+- **O pipeline revelou defeitos no painel antigo.** O lucro vinha da DRA, cuja linha 4.01 está
+  zerada em muitas entregas: 407 exercícios com lucro zero, contra 107 na DRE. Faltava também
+  o patrimônio líquido de 121 exercícios. O repositório do modelo foi corrigido.
+- **O ganho sobre a linha de base se sustenta só no Stage 3.** A diferença de AUC, pareada e
+  reamostrando empresas, é de +0,039 [+0,017; +0,060] no Stage 3 e de +0,015 [−0,025; +0,063]
+  no Stage 2.
 - **Valor da época ou reapresentado?** O painel usa o valor publicado na época, para não levar
   informação futura ao treino. Com os valores reapresentados, o AUC do Cox seria 0,923 e
   0,967: neste caso, a diferença é pequena.
@@ -94,7 +95,7 @@ temporal (treino até 2017, teste de 2018 a 2024). A tabela traz o AUC de teste 
 |---|---|
 | A CVM republica o zip do ano corrente toda semana | Cada CSV só é gravado na landing se o SHA-256 mudou (manifesto). Rodar duas vezes não gera arquivos novos para o Auto Loader. |
 | Companhias reapresentam balanços e entregam novas versões | A camada prata usa AUTO CDC com chave conta + período e sequência `(dt_refer, versao, snapshot)`. O valor que fica é sempre o da entrega mais recente, inclusive o `PENÚLTIMO` reapresentado no ano seguinte. |
-| O modelo de risco precisa do que se sabia na data da previsão | `gold.painel_risco` parte da camada bronze e prefere a entrega do próprio exercício; a reapresentação só entra quando ela não existe. |
+| O modelo de risco precisa do que se sabia na data da previsão | `gold.painel_risco` parte da camada bronze e prefere a entrega do próprio exercício; a reapresentação só entra quando ela não existe. Valor que a entrega contradiz é descartado. |
 | Escala em milhares ou unidades | Convertido para reais na camada prata (`valor_brl`, `decimal(38,2)`). |
 | Bancos e seguradoras usam outro plano de contas | A camada ouro identifica o modelo pela descrição das contas 2.01, 2.01.04 e 3.05 e calcula indicadores só para empresas não financeiras. |
 | O cadastro traz nome, telefone e e-mail de responsáveis | Essas colunas ficam só na camada bronze (acesso restrito) e não passam para a camada prata. |

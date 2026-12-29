@@ -258,6 +258,8 @@ def test_painel_risco_usa_o_valor_da_epoca(spark):
         linha("DRE", "3.11.01", "Atribuído a Sócios da Empresa Controladora", "-4"),
         linha("DRA", "4.01", "Lucro Líquido Consolidado do Período", "0"),
         linha("BPA", "1", "Ativo Total", "60", ano=2022, ordem="PENULTIMO"),  # sem entrega própria
+        linha("DRE", "3.11", LUCRO, "7", ano=2022, ordem="PENULTIMO"),  # dois valores
+        linha("DRE", "3.11", LUCRO, "-900", ano=2022, ordem="PENULTIMO"),
     ]
     schema = (
         "cnpj string, denominacao string, tipo_doc string, demonstracao string, escopo string, "
@@ -268,3 +270,4 @@ def test_painel_risco_usa_o_valor_da_epoca(spark):
     assert (atual.ativo_total, atual.patrimonio_liquido, atual.lucro_liquido) == (100, 30, -5)
     assert atual.passivo_total == 70 and atual.usa_reapresentacao is False
     assert (antes.ano, antes.ativo_total, antes.usa_reapresentacao) == (2022, 60, True)
+    assert antes.lucro_liquido is None  # a entrega se contradiz e não há outra
