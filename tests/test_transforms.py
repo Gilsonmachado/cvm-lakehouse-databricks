@@ -85,6 +85,13 @@ def _stmt(cnpj, ano, conta, valor, ds="x", dt_ini=None, tipo="DFP", escopo="con"
                ds_conta=ds, valor_brl=Decimal(valor))
 
 
+STMT_SCHEMA = (
+    "cnpj string, cd_cvm int, denominacao string, tipo_doc string, escopo string, "
+    "dt_fim_exerc date, dt_ini_exerc date, cd_conta string, ds_conta string, "
+    "valor_brl decimal(38,2)"
+)
+
+
 def test_pivot_e_indicadores(spark):
     c = "11.111.111/0001-11"
     rows = []
@@ -173,15 +180,15 @@ def test_seguradora_fica_fora_do_modelo_empresas(spark):
         _stmt(s, 2024, "3.05", "1", ds="Outras Receitas e Despesas Operacionais",
               dt_ini=date(2024, 1, 1)),
     ]
-    assert pivot_fundamentals(spark.createDataFrame(rows)).first().modelo_empresas is False
+    assert pivot_fundamentals(spark.createDataFrame(rows, STMT_SCHEMA)).first().modelo_empresas is False
     # sem DRE anual, as provisões técnicas bastam para reconhecer a seguradora
-    assert pivot_fundamentals(spark.createDataFrame(rows[:2])).first().modelo_empresas is False
+    assert pivot_fundamentals(spark.createDataFrame(rows[:2], STMT_SCHEMA)).first().modelo_empresas is False
 
 
 def test_balanco_de_abertura_nao_e_exercicio(spark):
     rows = [_stmt("77.777.777/0001-77", 2024, "1", "10")]
     abertura = Row(**{**rows[0].asDict(), "dt_fim_exerc": date(2024, 1, 1)})
-    out = pivot_fundamentals(spark.createDataFrame([*rows, abertura])).collect()
+    out = pivot_fundamentals(spark.createDataFrame([*rows, abertura], STMT_SCHEMA)).collect()
     assert [r.dt_fim_exerc for r in out] == [date(2024, 12, 31)]
 
 
