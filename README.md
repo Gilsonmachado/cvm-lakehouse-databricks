@@ -2,7 +2,7 @@
 
 Pipeline de dados de ponta a ponta sobre os **dados abertos de companhias abertas da CVM**
 (DFP anual, ITR trimestral e cadastro), em arquitetura medalhão no Azure Databricks,
-com tudo definido como código e implantado por CI.
+com tudo definido como código e testado por CI.
 
 > **Status:** em produção no Azure Databricks (serverless), com as DFP desde 2010 e os ITR
 > desde 2024. O job roda como service principal, e a camada ouro alimenta o modelo de risco.
