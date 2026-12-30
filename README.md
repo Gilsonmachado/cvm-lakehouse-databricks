@@ -59,8 +59,8 @@ Ambiente de desenvolvimento. Carga das DFP de 2010 a 2026 (exercícios desde 200
   na dos ITR.
 - **Produção:** carga completa em 83 s + 203 s. As três tabelas da camada ouro são idênticas
   às de desenvolvimento, linha a linha.
-- **Custo de referência:** cerca de R$ 5 por duas execuções completas com um ano de dados,
-  somadas aos testes de conferência (medido no Azure Cost Management).
+- **Custo (Azure Cost Management):** R$ 24,51 no dia das cargas completas, somando três
+  cargas (DFP e ITR em desenvolvimento, tudo em produção), correções e conferências.
 - **Conferência com a fonte:** calculada à parte, direto dos CSVs. A camada bronze tem as
   linhas de cada arquivo (e uma cópia a mais dos arquivos de 2024 que a CVM republicou), e a
   camada prata tem exatamente uma linha por chave distinta.
