@@ -11,6 +11,7 @@ from pyspark.sql import functions as F
 from pyspark.sql.types import StructType
 
 from cvm_lakehouse import schemas
+from cvm_lakehouse.governance import mask_function_name
 from cvm_lakehouse.transforms import snapshot_from_path, source_metadata
 
 spark = SparkSession.getActiveSession()
@@ -75,7 +76,11 @@ def documentos():
     name=f"{BRONZE}.cadastro",
     comment=(
         "Cadastro de companhias abertas, um snapshot por mudança. Contém nomes e contatos "
-        "de responsáveis: acesso restrito; a camada prata remove essas colunas."
+        "de responsáveis, mascarados para quem não é do grupo autorizado; a camada prata "
+        "remove essas colunas."
+    ),
+    schema=schemas.cadastro_ddl(
+        mask_function_name(CATALOG, spark.conf.get("cvm.schema_bronze"))
     ),
     table_properties={"camada": "bronze", "contem_dados_pessoais": "true"},
 )

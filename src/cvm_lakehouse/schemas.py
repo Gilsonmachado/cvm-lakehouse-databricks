@@ -42,6 +42,18 @@ def string_schema(columns: list[str]) -> StructType:
     return StructType([StructField(c, StringType(), True) for c in columns])
 
 
+
+def cadastro_ddl(mask_function: str) -> str:
+    """Colunas da tabela bronze do cadastro, com a máscara nas que têm dados pessoais."""
+    colunas = [
+        f"{c} STRING MASK {mask_function}" if c in CADASTRO_COLS_PESSOAIS else f"{c} STRING"
+        for c in CADASTRO_COLS
+    ]
+    return ",\n".join(
+        [*colunas, "_arquivo_origem STRING", "_ingerido_em TIMESTAMP", "snapshot DATE"]
+    )
+
+
 BALANCO = string_schema(BALANCO_COLS)
 RESULTADO = string_schema(RESULTADO_COLS)
 INDICE = string_schema(INDICE_COLS)

@@ -25,6 +25,9 @@ variables:
   grupo_analistas:
     description: Grupo (ou usuário) com leitura na camada ouro em produção.
     default: analistas_cvm
+  grupo_dados_pessoais:
+    description: Grupo da conta que vê os dados pessoais sem máscara. Se não existir, ninguém vê.
+    default: cvm_dados_pessoais
   service_principal_prod:
     description: Application ID do service principal que roda o job em produção.
     default: ""

@@ -24,9 +24,24 @@ resources:
               - --anos-itr
               - ${var.anos_itr}
 
+        # O pipeline não pode criar funções; a máscara precisa existir antes dele.
+        - task_key: criar_mascara
+          environment_key: padrao
+          python_wheel_task:
+            package_name: cvm_lakehouse
+            entry_point: governanca
+            parameters:
+              - --catalogo
+              - ${var.catalog}
+              - --schema
+              - ${resources.schemas.bronze.name}
+              - --grupo
+              - ${var.grupo_dados_pessoais}
+
         - task_key: atualizar_medalhao
           depends_on:
             - task_key: ingerir_cvm
+            - task_key: criar_mascara
           pipeline_task:
             pipeline_id: ${resources.pipelines.cvm_lakehouse.id}
             full_refresh: false

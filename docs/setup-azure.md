@@ -76,6 +76,12 @@ depender do usuário de quem implanta.
          READ VOLUME, WRITE VOLUME ON CATALOG cvm_prod TO `<application-id>`;
    ```
 
+   Depois do primeiro deploy, que cria os schemas, permita também a função de máscara:
+
+   ```sql
+   GRANT CREATE FUNCTION ON SCHEMA cvm_prod.bronze TO `<application-id>`;
+   ```
+
 3. Dê a quem implanta o papel **Service Principal User** nesse service principal
    (Settings → Identity and access → Service principals → Permissions). Ser o criador não
    basta: sem o papel, o deploy falha com `PERMISSION_DENIED`. A permissão pode levar alguns
@@ -95,3 +101,13 @@ A agenda semanal nasce pausada, para não gerar custo recorrente. Para ligá-la,
 
 A pasta `/Workspace/Shared` pode ser alterada por qualquer usuário do workspace. Com mais de
 uma pessoa, mude o `root_path` do alvo `prod` para uma pasta restrita.
+
+## 7. Dados pessoais
+
+As colunas de contato e de responsáveis do cadastro aparecem como `***`. Para liberar os
+valores reais a alguém, crie na **conta** (não só no workspace) o grupo `cvm_dados_pessoais`
+e inclua a pessoa. Outro nome de grupo pode ser informado em `grupo_dados_pessoais`. Enquanto
+o grupo não existir, ninguém vê os valores.
+
+A máscara vale para a tabela. O CSV original continua no volume da landing, então não conceda
+`READ VOLUME` a quem não pode ver esses dados.

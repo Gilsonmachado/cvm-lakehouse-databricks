@@ -34,8 +34,9 @@ flowchart LR
     G3 --> M[modelo de risco]
 ```
 
-Um **job** (Lakeflow Jobs) tem agenda para toda segunda-feira: a tarefa `ingerir_cvm` baixa os zips e,
-se ela termina bem, a tarefa `atualizar_medalhao` atualiza o pipeline (Lakeflow Declarative
+Um **job** (Lakeflow Jobs) tem agenda para toda segunda-feira: a tarefa `ingerir_cvm` baixa os zips,
+`criar_mascara` mantém a função que protege os dados pessoais e, se as duas terminam bem,
+`atualizar_medalhao` atualiza o pipeline (Lakeflow Declarative
 Pipelines, serverless).
 
 ## Resultados medidos (29/12/2026)
@@ -100,7 +101,7 @@ O modelo foi ajustado de novo com os dados de `gold.painel_risco`, com o mesmo c
 | O modelo de risco precisa do que se sabia na data da previsão | `gold.painel_risco` parte da camada bronze e prefere a entrega do próprio exercício; a reapresentação só entra quando ela não existe. Valor que a entrega contradiz é descartado. |
 | Escala em milhares ou unidades | Convertido para reais na camada prata (`valor_brl`, `decimal(38,2)`). |
 | Bancos e seguradoras usam outro plano de contas | A camada ouro identifica o modelo pela descrição das contas 2.01, 2.01.04 e 3.05 e calcula indicadores só para empresas não financeiras. |
-| O cadastro traz nome, telefone e e-mail de responsáveis | Essas colunas ficam só na camada bronze (acesso restrito) e não passam para a camada prata. |
+| O cadastro traz nome, telefone e e-mail de responsáveis | As 19 colunas pessoais ficam só na camada bronze, com máscara de coluna do Unity Catalog: quem não é do grupo autorizado vê `***`. Elas não passam para a camada prata. |
 | O cadastro repete o CNPJ de companhias com mais de um mercado ou registro | Fica uma linha por CNPJ, com prioridade para o registro ativo, e os mercados são reunidos. O histórico vem do AUTO CDC a partir de snapshot. |
 | Algumas companhias não fecham o ano em dezembro | O resultado anual é reconhecido pela duração do período (350 a 380 dias), não pela data de início. |
 | A CVM às vezes publica a mesma conta com valores diferentes na mesma entrega | O pipeline não escolhe em silêncio: a camada prata lista menor, maior e valor adotado, e a camada ouro traz `contas_em_conflito` por exercício, com uma expectativa que conta os casos. |
@@ -112,6 +113,7 @@ O modelo foi ajustado de novo com os dados de `gold.painel_risco`, com o mesmo c
 | Tema | Onde |
 |---|---|
 | Unity Catalog: catálogo, schemas, volume, permissões | [`resources/catalog.yml`](resources/catalog.yml), permissões da camada ouro no alvo `prod` de [`databricks.yml`](databricks.yml) |
+| Máscara de coluna para dados pessoais | [`src/cvm_lakehouse/governance.py`](src/cvm_lakehouse/governance.py), aplicada em [`src/pipeline/bronze.py`](src/pipeline/bronze.py) |
 | Ingestão incremental com Auto Loader | [`src/pipeline/bronze.py`](src/pipeline/bronze.py) |
 | Lakeflow Declarative Pipelines, expectativas de qualidade | [`src/pipeline/silver.py`](src/pipeline/silver.py), [`src/pipeline/gold.py`](src/pipeline/gold.py) |
 | CDC e SCD tipo 1 e 2 (AUTO CDC) | [`src/pipeline/silver.py`](src/pipeline/silver.py) |
@@ -129,6 +131,7 @@ src/cvm_lakehouse/        pacote Python (vira wheel)
   sources.py              URLs e nomes de arquivo da CVM
   manifest.py             controle de hashes da landing
   ingest.py               download → landing (entry point "ingest")
+  governance.py           máscara dos dados pessoais (entry point "governanca")
   schemas.py              layouts dos CSVs
   accounts.py             contas usadas na camada ouro
   transforms.py           transformações PySpark testáveis
@@ -175,6 +178,6 @@ python -c "import sys; sys.path.insert(0, 'src'); from cvm_lakehouse import inge
 - [x] Camada ouro alimentando o modelo de risco
 - [x] Produção rodando como service principal
 - [ ] Deploy em `prod` pelo CI, acionado por tag
-- [ ] Máscara de coluna e filtro de linha na camada bronze do cadastro
+- [x] Máscara de coluna nos dados pessoais do cadastro
 - [ ] Monitoramento da camada ouro (Lakehouse Monitoring) e alertas do job
 - [ ] Registrar os experimentos do modelo no MLflow
