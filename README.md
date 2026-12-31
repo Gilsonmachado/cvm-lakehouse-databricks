@@ -88,6 +88,10 @@ O modelo foi ajustado de novo com os dados de `gold.painel_risco`, com o mesmo c
 - **O ganho sobre a linha de base se sustenta só no Stage 3.** A diferença de AUC, pareada e
   reamostrando empresas, é de +0,039 [+0,017; +0,060] no Stage 3 e de +0,015 [−0,025; +0,063]
   no Stage 2.
+- **Leitura direta e exercícios novos.** O repositório do modelo lê `gold.painel_risco` com
+  Databricks Connect. Nos exercícios de 2025 em diante, que o modelo nunca viu, o AUC foi de
+  0,978 no Stage 3 (linha de base 0,943) e de 0,894 no Stage 2 (0,935), com só 6 eventos em
+  cada um: diferenças não significativas.
 - **Valor da época ou reapresentado?** O painel usa o valor publicado na época, para não levar
   informação futura ao treino. Com os valores reapresentados, o AUC do Cox seria 0,923 e
   0,967: neste caso, a diferença é pequena.
